@@ -1,0 +1,436 @@
+"""Tests for changing events."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from spond import ChangesNotSavedError, SpondAPIError
+from spond.event import Event, Location, Match, event_from_api
+
+if TYPE_CHECKING:
+    from spond import JSONDict
+    from spond.spond import Spond
+
+    from .conftest import FakeApi
+
+EVENT: JSONDict = {
+    "id": "E1",
+    "heading": "Training",
+    "description": "Bring water",
+    "startTimestamp": "2027-01-20T18:00:00Z",
+    "rsvpDate": "2027-01-19T18:00:00Z",
+    "maxAccepted": 5,
+    "location": {"id": "L1", "feature": "Arena", "address": "Street 1"},
+    "comments": [{"id": "C1", "text": "Hi"}],
+    "recipients": {
+        "group": {
+            "id": "GID1",
+            "members": [{"id": "M1"}, {"id": "M2"}, {"id": "M3"}, {"id": "M4"}],
+            "subGroups": [{"id": "SUB1", "name": "Juniors"}],
+        },
+        "profiles": [{"id": "PROFILE9"}],
+    },
+    "responses": {"acceptedIds": ["M1"], "unansweredIds": ["M2", "PROFILE9"]},
+}
+
+
+def reply_to_save(**changes: Any) -> JSONDict:  # noqa: ANN401
+    """Return Spond's reply to a save, which has no recipients or comments."""
+    reply = {**EVENT, **changes}
+    del reply["recipients"], reply["comments"]
+    return {key: value for key, value in reply.items() if value is not None}
+
+
+@pytest.fixture
+def event(client: Spond) -> Event:
+    return event_from_api(EVENT, client)
+
+
+@pytest.fixture
+def match(client: Spond) -> Match:
+    info = {"teamName": "Us", "opponentName": "Them", "scoresSet": False}
+    match = event_from_api({**EVENT, "matchEvent": True, "matchInfo": info}, client)
+    assert isinstance(match, Match)
+    return match
+
+
+class TestSave:
+    @pytest.mark.asyncio
+    async def test_sends_all_changes_in_one_request(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        new = {"heading": "Match", "startTimestamp": "2027-01-20T19:00:00Z"}
+        api.reply("post", "sponds/E1", reply_to_save(**new, updated=2))
+
+        event.heading = "Match"
+        event.start_time = datetime(2027, 1, 20, 19, 0, tzinfo=UTC)
+        await event.save()
+
+        assert [r.json for r in api.requests] == [new]
+        assert event.updated == 2
+
+    @pytest.mark.asyncio
+    async def test_keeps_what_the_reply_leaves_out(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match"))
+
+        await event.update(heading="Match")
+
+        assert event.comments[0].text == "Hi"
+        assert event.recipients["group"]["id"] == "GID1"
+
+    @pytest.mark.asyncio
+    async def test_takes_over_changes_made_by_others(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        reply = reply_to_save(heading="Match", description="Changed by others")
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(heading="Match")
+
+        assert api.requests[0].json == {"heading": "Match"}
+        assert event.description == "Changed by others"
+
+    @pytest.mark.asyncio
+    async def test_sends_nothing_without_changes(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        event.heading = "Training"
+        await event.save()
+
+        assert api.requests == []
+
+    @pytest.mark.asyncio
+    async def test_sends_nothing_the_second_time(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match"))
+
+        await event.update(heading="Match")
+        await event.save()
+
+        assert len(api.requests) == 1
+
+    @pytest.mark.asyncio
+    async def test_finds_changes_inside_a_field(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        location = {"id": "L1", "feature": "Arena", "address": "Street 2"}
+        api.reply("post", "sponds/E1", reply_to_save(location=location))
+
+        assert event.location is not None
+        event.location.address = "Street 2"
+        await event.save()
+
+        assert api.requests[0].json == {"location": location}
+
+    @pytest.mark.asyncio
+    async def test_finds_changes_in_a_list_that_was_missing(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(attachments=["FILE"]))
+
+        event.attachments.append("FILE")
+        await event.save()
+
+        assert api.requests[0].json == {"attachments": ["FILE"]}
+
+    @pytest.mark.asyncio
+    async def test_new_location(self, api: FakeApi, event: Event) -> None:
+        location = {"address": "Street 2"}
+        api.reply("post", "sponds/E1", reply_to_save(location=location))
+
+        await event.update(location=Location(address="Street 2"))
+
+        assert api.requests[0].json == {"location": location}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "api_name", "value"),
+        [
+            ("description", "description", ""),
+            ("rsvp_date", "rsvpDate", None),
+            ("location", "location", None),
+            ("max_accepted", "maxAccepted", 0),
+        ],
+    )
+    async def test_can_clear_a_field(
+        self,
+        name: str,
+        api_name: str,
+        value: str | int | None,
+        api: FakeApi,
+        event: Event,
+    ) -> None:
+        reply = reply_to_save()
+        del reply[api_name]
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(**{name: value})
+
+        assert api.requests[0].json == {api_name: value}
+        assert getattr(event, name) == value
+
+    @pytest.mark.asyncio
+    async def test_refused_changes_can_be_saved_later(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        event.heading = "Match"
+        api.reply("post", "sponds/E1", {"message": "Not allowed"}, status=403)
+        with pytest.raises(SpondAPIError, match="403.*Not allowed"):
+            await event.save()
+        assert event.heading == "Match"
+
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match"))
+        await event.save()
+
+        assert api.requests[1].json == {"heading": "Match"}
+
+    @pytest.mark.asyncio
+    async def test_ignored_changes_raise(self, api: FakeApi, event: Event) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match"))
+
+        with pytest.raises(ChangesNotSavedError, match="auto_accept") as exc_info:
+            await event.update(heading="Match", auto_accept=True)
+
+        assert exc_info.value.fields == ["auto_accept"]
+        assert event.auto_accept is True
+        await self._assert_only_unsaved_field_is_sent_again(api, event)
+
+    @staticmethod
+    async def _assert_only_unsaved_field_is_sent_again(
+        api: FakeApi, event: Event
+    ) -> None:
+        with pytest.raises(ChangesNotSavedError):
+            await event.save()
+        assert api.requests[1].json == {"autoAccept": True}
+
+    @pytest.mark.asyncio
+    async def test_misspelled_field_raises(self, api: FakeApi, event: Event) -> None:
+        api.reply("post", "sponds/E1", reply_to_save())
+        event.headign = "Match"  # type: ignore[attr-defined]
+
+        with pytest.raises(ChangesNotSavedError, match="headign"):
+            await event.save()
+
+    @pytest.mark.asyncio
+    async def test_update_with_unknown_field_raises(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        with pytest.raises(ValueError, match="headign"):
+            await event.update(heading="Match", headign="Match")
+
+        assert event.heading == "Training"
+        assert api.requests == []
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("uid", "E2"), ("responses", {}), ("cancelled", True), ("comments", [])],
+    )
+    def test_read_only_field_raises(
+        self,
+        name: str,
+        value: Any,  # noqa: ANN401
+        event: Event,
+    ) -> None:
+        with pytest.raises(ValueError, match="frozen"):
+            setattr(event, name, value)
+
+    def test_time_without_time_zone_raises(self, event: Event) -> None:
+        with pytest.raises(ValueError, match="timezone"):
+            event.start_time = datetime(2027, 1, 20, 18, 0)
+
+    @pytest.mark.asyncio
+    async def test_match_stays_a_match(self, api: FakeApi, match: Match) -> None:
+        info = {"teamName": "Us", "opponentName": "Rivals", "scoresSet": False}
+        reply = reply_to_save(matchEvent=True, matchInfo=info)
+        api.reply("post", "sponds/E1", reply)
+
+        match.match_info.opponent_name = "Rivals"
+        await match.save()
+
+        assert api.requests[0].json == {"matchInfo": info}
+        assert match.match_info.opponent_name == "Rivals"
+
+    @pytest.mark.asyncio
+    async def test_without_client_raises(self) -> None:
+        event = Event.model_validate(EVENT)
+
+        with pytest.raises(RuntimeError, match="was not fetched"):
+            await event.update(heading="Match")
+
+
+def test_events_from_different_clients_can_be_equal(event: Event) -> None:
+    assert event == Event.model_validate(EVENT)
+
+
+@pytest.mark.asyncio
+async def test_refresh(api: FakeApi, event: Event) -> None:
+    api.reply("get", "sponds/E1", {**EVENT, "description": "New"})
+    event.heading = "Not saved"
+
+    await event.refresh()
+    await event.save()
+
+    assert event.heading == "Training"
+    assert event.description == "New"
+    assert [r.method for r in api.requests] == ["get"]
+
+
+class TestInvite:
+    @pytest.fixture(autouse=True)
+    def replies(self, api: FakeApi) -> None:
+        api.reply("get", "sponds/E1", EVENT)
+        invited = {"acceptedIds": ["M1"], "unansweredIds": ["M2", "M3"]}
+        reply = reply_to_save(responses=invited)
+        api.reply("post", "sponds/E1/recipients", reply)
+
+    @pytest.mark.asyncio
+    async def test_keeps_current_invitees(self, api: FakeApi, event: Event) -> None:
+        event.heading = "Not saved yet"
+
+        await event.invite(["M2", "M3"])
+
+        assert api.requests[-1].json == {
+            "profiles": [{"id": "PROFILE9"}],
+            "group": {"id": "GID1", "subGroups": [{"id": "SUB1"}]},
+            "groupMembers": ["M1", "M2", "M3"],
+        }
+        assert event.responses.unanswered_uids == ["M2", "M3"]
+        assert event.heading == "Not saved yet"
+
+    @pytest.mark.asyncio
+    async def test_invite_all(self, api: FakeApi, event: Event) -> None:
+        await event.invite(invite_all=True)
+
+        assert api.requests[-1].json["groupMembers"] == ["M1", "M2", "M3", "M4"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("member_uids", "invite_all"), [(None, False), (["M3"], True)]
+    )
+    async def test_requires_exactly_one_choice(
+        self,
+        member_uids: list[str] | None,
+        invite_all: bool,
+        api: FakeApi,
+        event: Event,
+    ) -> None:
+        with pytest.raises(ValueError, match="either"):
+            await event.invite(member_uids, invite_all)
+
+        assert api.requests == []
+
+    @pytest.mark.asyncio
+    async def test_unknown_member_raises(self, api: FakeApi, event: Event) -> None:
+        with pytest.raises(ValueError, match="UNKNOWN"):
+            await event.invite(["M3", "UNKNOWN"])
+
+        assert [r.method for r in api.requests] == ["get"]
+
+
+class TestChangeResponse:
+    @pytest.mark.asyncio
+    async def test_accept(self, api: FakeApi, event: Event) -> None:
+        api.reply("put", "sponds/E1/responses/M2", {"acceptedIds": ["M1", "M2"]})
+
+        await event.change_response("M2", accepted=True)
+
+        assert api.requests[0].json == {"accepted": "true"}
+        assert event.responses.accepted_uids == ["M1", "M2"]
+
+    @pytest.mark.asyncio
+    async def test_decline_with_message(self, api: FakeApi, event: Event) -> None:
+        api.reply("put", "sponds/E1/responses/M1", {"declinedIds": ["M1"]})
+
+        await event.change_response("M1", accepted=False, decline_message="Sick")
+
+        assert api.requests[0].json == {"accepted": "false", "declineMessage": "Sick"}
+
+    @pytest.mark.asyncio
+    async def test_message_when_accepting_raises(self, event: Event) -> None:
+        with pytest.raises(ValueError, match="declining"):
+            await event.change_response("M1", accepted=True, decline_message="Sick")
+
+    @pytest.mark.asyncio
+    async def test_not_invited_raises(self, api: FakeApi, event: Event) -> None:
+        api.reply("put", "sponds/E1/responses/M9", {"message": "Not found"}, 404)
+
+        with pytest.raises(SpondAPIError, match="404"):
+            await event.change_response("M9", accepted=True)
+
+        assert event.responses.accepted_uids == ["M1"]
+
+
+class TestCancel:
+    @pytest.mark.asyncio
+    async def test_notifies_nobody_by_default(self, api: FakeApi, event: Event) -> None:
+        api.reply("delete", "sponds/E1", {})
+
+        await event.cancel()
+
+        assert api.requests[0].params == {"quiet": "true"}
+        assert event.cancelled is True
+
+    @pytest.mark.asyncio
+    async def test_with_reason(self, api: FakeApi, event: Event) -> None:
+        api.reply("delete", "sponds/E1", {})
+
+        await event.cancel(notify=True, reason="Snow")
+
+        assert api.requests[0].params == {"quiet": "false", "reason": "Snow"}
+        assert event.cancelled_reason == "Snow"
+
+    @pytest.mark.asyncio
+    async def test_reason_without_notify_raises(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        with pytest.raises(ValueError, match="notify"):
+            await event.cancel(reason="Snow")
+
+        assert api.requests == []
+
+    @pytest.mark.asyncio
+    async def test_refused_raises(self, api: FakeApi, event: Event) -> None:
+        api.reply("delete", "sponds/E1", {"message": "Not allowed"}, 403)
+
+        with pytest.raises(SpondAPIError, match="403"):
+            await event.cancel()
+
+        assert event.cancelled is False
+
+
+@pytest.mark.asyncio
+async def test_get_attendance_xlsx(api: FakeApi, event: Event) -> None:
+    api.reply("get", "sponds/E1/export", b"XLSX")
+
+    assert await event.get_attendance_xlsx() == b"XLSX"
+
+
+@pytest.mark.asyncio
+async def test_get_lineups(api: FakeApi, match: Match) -> None:
+    player = {"playerName": "Player One", "membershipId": "M1", "x": 0.5, "y": 0.9}
+    lineup = {"id": "L1", "spondId": "E1", "players": [player], "substitutes": []}
+    api.reply("get", "sponds/E1/lineups", [lineup])
+
+    lineups = await match.get_lineups()
+
+    assert lineups[0].event_uid == "E1"
+    assert lineups[0].players[0].member_uid == "M1"
+
+
+@pytest.mark.asyncio
+async def test_logs_in_when_there_is_no_token(
+    api: FakeApi, client: Spond, event: Event
+) -> None:
+    client.token = None
+    api.reply("post", "auth2/login", {"accessToken": {"token": "NEW"}})
+    api.reply("post", "sponds/E1", reply_to_save(heading="Match"))
+
+    await event.update(heading="Match")
+
+    assert [r.path for r in api.requests] == ["auth2/login", "sponds/E1"]

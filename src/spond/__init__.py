@@ -15,6 +15,7 @@ from typing import Any, TypeAlias
 # `X as X` marks these as part of the public API. `__all__` would do the same, but
 # makes pdoc leave out the submodules.
 from .exceptions import AuthenticationError as AuthenticationError
+from .exceptions import ChangesNotSavedError as ChangesNotSavedError
 from .exceptions import EventNotFoundError as EventNotFoundError
 from .exceptions import GroupNotFoundError as GroupNotFoundError
 from .exceptions import LoginAttemptsExceeded as LoginAttemptsExceeded

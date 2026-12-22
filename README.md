@@ -109,9 +109,37 @@ These errors are all a `SpondError`, and can be imported from `spond`:
 
 - `SpondAPIError`: the request failed. The HTTP status is in `status`, and the answer from Spond in `body`.
 - `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError`: nothing was found. They are all a `SpondNotFoundError`.
+- `ChangesNotSavedError`: Spond ignored some of the changes in a `save()`.
 - `AuthenticationError`: the login failed.
 
 Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
+
+## Changing events
+
+```python
+event = await s.get_event(uid)
+
+event.heading = "New heading"
+event.location.address = "Street 1"
+await event.save()
+
+await event.update(description="Bring water", rsvp_date=None)
+```
+
+- `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
+- Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
+- `None` or an empty value clears a field.
+- If Spond refuses, you get a `SpondAPIError`. Your changes are still on the object, so you can correct them and call `save()` again.
+- Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
+- `refresh()` fetches the event again, and drops changes you have not saved.
+
+Events also have these methods:
+
+- `invite(member_uids)` or `invite(invite_all=True)`: invite members. Invitations are sent immediately, and those who are already invited stay invited.
+- `change_response(member_uid, accepted, decline_message="")`: accept or decline for a member.
+- `cancel(notify=False, reason="")`: cancel the event. Nobody is told unless you use `notify=True`.
+- `get_attendance_xlsx()`: Spond's Excel report of the attendance.
+- `get_lineups()`: the line-ups, if the event is a `Match`. Only the event's hosts and the group's administrators can see them.
 
 ## Key methods
 
@@ -135,19 +163,8 @@ Optional parameter allows more events to be returned.
 Send a message with content `text`.
 Either specify an existing `chat_id`, or both `user` and `group_uid` for a new chat.
 
-### get_event_attendance_xlsx()
-Get Excel attendance report for a single event, available via the web client.
-
-### get_lineups(uid)
-Get the line-ups set for a match event, including each player's normalised pitch coordinates and the substitutes.
-Line-ups are created in the Spond mobile app and are not rendered by the web client.
-They carry `HOSTS_AND_ADMINS_ONLY` visibility, so they are readable only by an event's hosts and admins.
-
 ### get_formations()
-Get Spond's catalogue of formation templates, used to resolve the `formation_uid` from `get_lineups()` to a name such as `4-4-2`.
-
-### change_response()
-Change a member's response for an event (e.g. accept/decline)
+Get Spond's catalogue of formation templates, used to resolve the `formation_uid` of a line-up to a name such as `4-4-2`.
 
 ### get_posts([group_id, max_posts, include_comments, max_timestamp, prev_id])
 Retrieve posts from group walls, newest first.
@@ -167,10 +184,6 @@ Add a comment to a post.
 Create an event. `start` and `end` must be timezone-aware datetimes.
 Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
 Invitations are sent immediately.
-
-### invite_to_event(uid, member_ids=None, invite_all=False)
-Invite members to an existing event, for example one created without invitations.
-Use either `member_ids` or `invite_all=True`. Members who are already invited stay invited.
 
 ### get_profile()
 Retrieve information connected to the user's account.

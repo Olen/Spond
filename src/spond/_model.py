@@ -25,8 +25,19 @@ class SpondModel(BaseModel):
         validate_by_alias=True,
         serialize_by_alias=True,
         extra="allow",
+        validate_assignment=True,
         hide_input_in_errors=True,  # Keeps personal details out of logs.
     )
+
+    def __eq__(self, other: object) -> bool:
+        # Pydantic would also compare private attributes, such as the client.
+        if not isinstance(other, SpondModel):
+            return NotImplemented
+        return (
+            type(self) is type(other)
+            and self.__dict__ == other.__dict__
+            and self.__pydantic_extra__ == other.__pydantic_extra__
+        )
 
 
 def _parse_date(value: Any) -> Any:  # noqa: ANN401
