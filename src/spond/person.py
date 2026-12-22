@@ -80,6 +80,24 @@ class Guardian(Person):
     """
 
 
+class RecipientMember(Person):
+    """A member of the group an event belongs to, as listed in the event.
+
+    It has fewer details than a `Member`, and can't be changed.
+    """
+
+    respondent: bool = False
+    """Whether the member can answer events. If not, they can't be invited."""
+    guardians: list[Guardian] = Field(default_factory=list)
+
+    def _connect_to_group(self, client: Spond, group_uid: str) -> None:
+        self._connect(client)
+        self._group_uid = group_uid
+        for guardian in self.guardians:
+            guardian._connect(client)
+            guardian._group_uid = group_uid
+
+
 class Member(Person, SaveableModel):
     """A member of a group.
 

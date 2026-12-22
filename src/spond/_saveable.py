@@ -143,9 +143,7 @@ class SaveableModel(ConnectedModel):
 
     def _changes(self) -> JSONDict:
         """Return the contents that differ from what Spond has."""
-        # Leaves out empty defaults inside fields, such as `location.country`.
-        without_defaults = self.model_dump(mode="json", exclude_unset=True)
-        changes = {}
+        changed = []
         for name, value in self._contents().items():
             if value == self._saved.get(name):
                 continue
@@ -154,12 +152,13 @@ class SaveableModel(ConnectedModel):
                     f"{self._python_name(name)!r} can't be saved, since Spond has a "
                     f"value there that this library doesn't understand."
                 )
-            if name in without_defaults:
-                changes[name] = without_defaults[name]
-            else:
-                # A list or dictionary that was missing, and is changed in place.
-                changes[name] = value
-        return changes
+            changed.append(name)
+            # Not set yet if it is a missing list that is changed in place.
+            self.__pydantic_fields_set__.add(self._python_name(name))
+
+        # Leaves out empty defaults inside fields, such as `location.country`.
+        without_defaults = self.model_dump(mode="json", exclude_unset=True)
+        return {name: without_defaults[name] for name in changed}
 
     def _take_over(self, other: Self, keep: set[str]) -> None:
         """Replace the contents with those of `other`, except the fields in `keep`."""

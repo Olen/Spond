@@ -12,6 +12,7 @@ import pytest
 
 from spond import ChangesNotSavedError, SpondAPIError
 from spond.event import Event, Location, Match, event_from_api
+from spond.media import Attachment
 
 if TYPE_CHECKING:
     from spond import JSONDict
@@ -66,14 +67,14 @@ class TestSave:
         self, api: FakeApi, event: Event
     ) -> None:
         new = {"heading": "Match", "startTimestamp": "2027-01-20T19:00:00Z"}
-        api.reply("post", "sponds/E1", reply_to_save(**new, updated=2))
+        api.reply("post", "sponds/E1", reply_to_save(**new, updated=1797940800000))
 
         event.heading = "Match"
         event.start_time = datetime(2027, 1, 20, 19, 0, tzinfo=UTC)
         await event.save()
 
         assert [r.json for r in api.requests] == [new]
-        assert event.updated == 2
+        assert event.updated == datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 
     @pytest.mark.asyncio
     async def test_keeps_what_the_reply_leaves_out(
@@ -84,7 +85,7 @@ class TestSave:
         await event.update(heading="Match")
 
         assert event.comments[0].text == "Hi"
-        assert event.recipients["group"]["id"] == "GID1"
+        assert event.group_uid == "GID1"
 
     @pytest.mark.asyncio
     async def test_takes_over_changes_made_by_others(
@@ -147,12 +148,13 @@ class TestSave:
     async def test_finds_changes_in_a_list_that_was_missing(
         self, api: FakeApi, event: Event
     ) -> None:
-        api.reply("post", "sponds/E1", reply_to_save(attachments=["FILE"]))
+        file = {"id": "FILE1", "title": "Map"}
+        api.reply("post", "sponds/E1", reply_to_save(attachments=[file]))
 
-        event.attachments.append("FILE")
+        event.attachments.append(Attachment(id="FILE1", title="Map"))
         await event.save()
 
-        assert api.requests[0].json == {"attachments": ["FILE"]}
+        assert api.requests[0].json == {"attachments": [file]}
 
     @pytest.mark.asyncio
     async def test_new_location(self, api: FakeApi, event: Event) -> None:
@@ -363,11 +365,12 @@ class TestSave:
 
     @pytest.mark.asyncio
     async def test_update_with_an_iterator(self, api: FakeApi, event: Event) -> None:
-        api.reply("post", "sponds/E1", reply_to_save(attachments=["FILE"]))
+        file = {"id": "FILE1", "title": "Map"}
+        api.reply("post", "sponds/E1", reply_to_save(attachments=[file]))
 
-        await event.update(attachments=iter(["FILE"]))
+        await event.update(attachments=iter([file]))
 
-        assert api.requests[0].json == {"attachments": ["FILE"]}
+        assert api.requests[0].json == {"attachments": [file]}
 
     @pytest.mark.asyncio
     async def test_takes_over_new_responses(self, api: FakeApi, event: Event) -> None:
@@ -526,6 +529,57 @@ class TestChangeResponse:
             await event.change_response("M9", accepted=True)
 
         assert event.responses.accepted_uids == ["M1"]
+
+
+class TestAddTask:
+    @pytest.mark.asyncio
+    async def test_sends_only_the_new_task(self, api: FakeApi, event: Event) -> None:
+        cake = {"id": "T1", "name": "Cake", "type": "OPEN", "remaining": 2}
+        coffee = {"id": "T2", "name": "Coffee", "type": "OPEN"}
+        tasks = {"openTasks": [cake, coffee], "assignedTasks": []}
+        api.reply("post", "sponds/E1", reply_to_save(tasks=tasks))
+        event.heading = "Not saved yet"
+
+        await event.add_task("Coffee", limit=2)
+
+        task = {
+            "type": "OPEN",
+            "name": "Coffee",
+            "description": "",
+            "adultsOnly": False,
+            "limit": 2,
+        }
+        assert api.requests[0].json == {
+            "tasks": {"openTasks": [task], "assignedTasks": []}
+        }
+        assert [t.name for t in event.tasks.open_tasks] == ["Cake", "Coffee"]
+        assert event.heading == "Not saved yet"
+
+    @pytest.mark.asyncio
+    async def test_refused_raises(self, api: FakeApi, event: Event) -> None:
+        api.reply("post", "sponds/E1", {"message": "Not allowed"}, 403)
+
+        with pytest.raises(SpondAPIError, match="403"):
+            await event.add_task("Coffee")
+
+        assert event.tasks.open_tasks == []
+
+
+@pytest.mark.asyncio
+async def test_message_to_someone_in_the_recipients(
+    api: FakeApi, client: Spond
+) -> None:
+    client._chat_auth, client._chat_url = "CHAT_AUTH", "https://chat.example"
+    api.reply("post", "https://chat.example/messages", {})
+    member = {"id": "M1", "profile": {"id": "PROFILE1"}}
+    group = {"id": "GID1", "members": [member]}
+    event = event_from_api({"id": "E1", "recipients": {"group": group}}, client)
+
+    assert event.recipients.group is not None
+    await event.recipients.group.members[0].send_message("Hi")
+
+    assert api.requests[0].json["recipient"] == "PROFILE1"
+    assert api.requests[0].json["groupId"] == "GID1"
 
 
 class TestCancel:

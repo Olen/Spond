@@ -81,8 +81,7 @@ class SpondModel(BaseModel):
         problems = without_nested_paths(problems)
         messages = set()
         for path, problem in problems.items():
-            instance._mark_as_unexpected(path)
-            names = [part for part in path if isinstance(part, str)]
+            names = instance._mark_as_unexpected(path)
             messages.add(f"{'.'.join([cls.__name__, *names])}: {problem}")
         for message in sorted(messages):
             warnings.warn(
@@ -92,16 +91,22 @@ class SpondModel(BaseModel):
             )
         return instance
 
-    def _mark_as_unexpected(self, path: Path) -> None:
-        """Remember the field at `path`, here and on the objects on the way to it."""
-        name = self._python_name(str(path[0]))
+    def _mark_as_unexpected(self, path: Path) -> list[str]:
+        """Remember the field at `path`, here and on the objects on the way to it.
+
+        Returns the names of the fields on the way. Positions in lists, and keys
+        such as ids, are left out.
+        """
+        api_name = str(path[0])
+        name = self._python_name(api_name)
         self._unexpected.add(name)
         value = getattr(self, name)
         for index, part in enumerate(path[1:], start=1):
             if isinstance(value, SpondModel):
-                value._mark_as_unexpected(path[index:])
-                return
-            value = value[part]
+                return [api_name, *value._mark_as_unexpected(path[index:])]
+            if index < len(path) - 1:
+                value = value[part]
+        return [api_name]
 
     @classmethod
     def _python_name(cls, api_name: str) -> str:
@@ -157,6 +162,20 @@ def _format_time(value: datetime) -> str:
 
 Timestamp = Annotated[AwareDatetime, PlainSerializer(_format_time, when_used="json")]
 """A time with a time zone."""
+
+
+def _to_milliseconds(value: datetime) -> int:
+    return round(value.timestamp() * 1000)
+
+
+MillisecondTimestamp = Annotated[
+    AwareDatetime, PlainSerializer(_to_milliseconds, when_used="json")
+]
+"""A time that Spond writes as the number of milliseconds since 1970."""
+
+Reactions = dict[str, dict[str, MillisecondTimestamp]]
+"""When people reacted. Look up an emoji to get the `uid`s of their accounts, with
+the times: `{"❤️": {"<uid>": datetime}}`."""
 
 
 def join_names(first_name: str, last_name: str) -> str:

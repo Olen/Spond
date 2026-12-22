@@ -15,6 +15,7 @@ from spond.group import Group
 from spond.lineup import Lineup
 from spond.person import Member
 from spond.post import Post
+from spond.profile import Profile
 
 if TYPE_CHECKING:
     from spond import JSONDict
@@ -249,3 +250,84 @@ def test_member__setting_an_invalid_date_raises(value: str) -> None:
         member.date_of_birth = value  # type: ignore[assignment]
 
     assert member.date_of_birth == date(2016, 3, 2)
+
+
+POLL_POST: JSONDict = {
+    "id": "POST1",
+    "type": "POLL",
+    "poll": {
+        "id": "POLL1",
+        "question": "Which day?",
+        "dueBy": "2027-01-20T12:00:00Z",
+        "multipleChoice": True,
+        "options": [
+            {"id": "O1", "text": "Monday", "votes": ["M1", "M2"]},
+            {"id": "O2", "text": "Thursday", "votes": []},
+        ],
+        "blankVotes": ["M3"],
+    },
+    "reactions": {"❤️": {"PROFILE1": 1797940800270}},
+    "media": [{"url": "https://example.invalid/1.jpg", "width": 1, "type": "IMAGE"}],
+    "attachments": [{"id": "A1", "title": "Map", "media": "https://example.invalid/a"}],
+}
+
+
+def test_poll() -> None:
+    poll = Post.model_validate(POLL_POST).poll
+
+    assert poll is not None
+    assert poll.question == "Which day?"
+    assert poll.due == datetime(2027, 1, 20, 12, 0, tzinfo=UTC)
+    assert poll.multiple_choice is True
+    assert poll.options[0].text == "Monday"
+    assert poll.options[0].vote_uids == ["M1", "M2"]
+    assert poll.blank_vote_uids == ["M3"]
+
+
+def test_post__reactions_and_files() -> None:
+    post = Post.model_validate(POLL_POST)
+
+    time = post.reactions["❤️"]["PROFILE1"]
+    assert time == datetime(2026, 12, 22, 12, 0, 0, 270000, tzinfo=UTC)
+    assert post.media[0].type == "IMAGE"
+    assert post.attachments[0].title == "Map"
+    assert post.attachments[0].url == "https://example.invalid/a"
+    assert post.model_dump(mode="json", exclude_unset=True) == POLL_POST
+
+
+def test_event__tasks_recipients_and_responses() -> None:
+    task = {"id": "T1", "name": "Cake", "remaining": 1, "accepted": [{"id": "M1"}]}
+    member = {"id": "M1", "firstName": "Kari", "respondent": True}
+    data: JSONDict = {
+        "id": "E1",
+        "updated": 1797940800270,
+        "tasks": {"openTasks": [task], "assignedTasks": []},
+        "recipients": {"group": {"id": "GID1", "name": "Team", "members": [member]}},
+        "responses": {
+            "declineMessages": {"M2": {"message": "Sick", "profileId": "PROFILE2"}},
+            "registeredAttendance": {"M1": "ATTENDED"},
+        },
+    }
+
+    event = Event.model_validate(data)
+
+    assert event.updated == datetime(2026, 12, 22, 12, 0, 0, 270000, tzinfo=UTC)
+    assert event.tasks.open_tasks[0].name == "Cake"
+    assert event.tasks.open_tasks[0].accepted[0].uid == "M1"
+    assert event.recipients.group is not None
+    assert event.recipients.group.members[0].full_name == "Kari"
+    assert event.responses.decline_messages["M2"].message == "Sick"
+    assert event.responses.registered_attendance["M1"] == "ATTENDED"
+    assert event.model_dump(mode="json", exclude_unset=True) == data
+
+
+def test_profile__preferences() -> None:
+    profile = Profile.model_validate(
+        {
+            "id": "PROFILE1",
+            "preferences": {"globalPushPreferences": {"postPushDisabled": True}},
+        }
+    )
+
+    assert profile.preferences.push.post_push_disabled is True
+    assert profile.preferences.push.invitation_push_disabled is False

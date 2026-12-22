@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from . import JSONDict
-from ._model import SpondModel, Timestamp
+from ._model import Reactions, SpondModel, Timestamp
+from .media import Image
 
 
 class Comment(SpondModel):
@@ -17,11 +17,11 @@ class Comment(SpondModel):
     timestamp: Timestamp | None = None
     text: str = ""
     """Empty if the comment is only an image."""
-    image: JSONDict | None = None
+    image: Image | None = None
     edited: bool = False
     children: list[Comment] = Field(default_factory=list)
     """Replies to this comment."""
-    reactions: JSONDict = Field(default_factory=dict)
+    reactions: Reactions = Field(default_factory=dict)
 
     def __str__(self) -> str:
         return f"Comment(uid={self.uid!r})"

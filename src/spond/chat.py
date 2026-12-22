@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import Field
 
-from . import JSONDict
-from ._model import SpondModel, Timestamp
+from ._model import Reactions, SpondModel, Timestamp
 from ._saveable import ConnectedModel
+from .media import Image
 
 
 class Message(SpondModel):
@@ -24,8 +22,8 @@ class Message(SpondModel):
     timestamp: Timestamp | None = None
     text: str = ""
     """Empty for messages that are not text."""
-    images: list[Any] = Field(default_factory=list)
-    reactions: JSONDict = Field(default_factory=dict)
+    images: list[Image] = Field(default_factory=list)
+    reactions: Reactions = Field(default_factory=dict)
 
     def __str__(self) -> str:
         return f"Message(chat_uid={self.chat_uid!r}, number={self.number!r})"

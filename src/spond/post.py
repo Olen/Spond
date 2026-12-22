@@ -2,17 +2,47 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field
 
 from . import JSONDict
-from ._model import Timestamp
+from ._model import Reactions, SpondModel, Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
+from .media import Attachment, Media
 
 if TYPE_CHECKING:
     from .spond import Spond
+
+
+class PollOption(SpondModel):
+    """One of the answers in a poll."""
+
+    uid: str = Field(alias="id")
+    text: str = ""
+    vote_uids: list[str] = Field(default_factory=list, alias="votes")
+    """The `uid`s of the members who have voted for it."""
+
+
+class Poll(SpondModel):
+    """The question and answers of a poll."""
+
+    uid: str = Field(alias="id")
+    type: str = ""
+    """`"TEXT"`, or `"TIME"` if the answers are times."""
+    question: str = ""
+    description: str = ""
+    options: list[PollOption] = Field(default_factory=list)
+    due: Timestamp | None = Field(default=None, alias="dueBy")
+    """Deadline for voting."""
+    expired: bool = False
+    multiple_choice: bool = False
+    hide_votes: bool = False
+    blank_vote_uids: list[str] = Field(default_factory=list, alias="blankVotes")
+    """The `uid`s of the members who have voted blank."""
+    behalf_of_uids: list[str] = Field(default_factory=list, alias="behalfOfIds")
+    """Members that the logged in user can vote for."""
 
 
 class Post(SaveableModel):
@@ -45,10 +75,10 @@ class Post(SaveableModel):
     comments_disabled: bool = False
     comments: list[Comment] = Field(default_factory=list, frozen=True)
     """Add one with `add_comment()`."""
-    reactions: JSONDict = Field(default_factory=dict, frozen=True)
-    media: list[Any] = Field(default_factory=list)
-    attachments: list[Any] = Field(default_factory=list)
-    poll: JSONDict | None = Field(default=None, frozen=True)
+    reactions: Reactions = Field(default_factory=dict, frozen=True)
+    media: list[Media] = Field(default_factory=list)
+    attachments: list[Attachment] = Field(default_factory=list)
+    poll: Poll | None = Field(default=None, frozen=True)
     """The question and answers, if this is a poll."""
 
     def __str__(self) -> str:

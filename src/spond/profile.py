@@ -4,8 +4,31 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from . import JSONDict
 from ._model import LenientDate, SpondModel, join_names
+
+
+class PushPreferences(SpondModel):
+    """Which notifications the user has turned off."""
+
+    accept_push_disabled: bool = False
+    decline_push_disabled: bool = False
+    accept_task_push_disabled: bool = False
+    decline_task_push_disabled: bool = False
+    invitation_push_disabled: bool = False
+    post_push_disabled: bool = False
+    reminder_push_disabled: bool = False
+    comment_notifications: str = ""
+
+
+class Preferences(SpondModel):
+    """The user's own settings."""
+
+    push: PushPreferences = Field(
+        default_factory=PushPreferences, alias="globalPushPreferences"
+    )
+    targeted_ads_disabled: bool = False
+    partner_promo_disabled: bool = False
+    cashback_promo_disabled: bool = False
 
 
 class Profile(SpondModel):
@@ -25,7 +48,7 @@ class Profile(SpondModel):
     timezone: str | None = None
     contact_method: str | None = None
     unable_to_reach: bool = False
-    preferences: JSONDict = Field(default_factory=dict)
+    preferences: Preferences = Field(default_factory=Preferences)
 
     @property
     def full_name(self) -> str:
