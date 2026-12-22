@@ -4,47 +4,14 @@
 
 ### Breaking changes
 
-- `pydantic` 2.14 or newer is required.
-- **Methods return objects instead of dictionaries.** Use attributes instead of keys:
+All code written for version 1 has to be changed. [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows how, step by step.
 
-  | Version 1 | Version 2 |
-  |---|---|
-  | `event["heading"]` | `event.heading` |
-  | `event["id"]` | `event.uid` |
-  | `event["startTimestamp"]` (text) | `event.start_time` (a `datetime`) |
-  | `event["responses"]["acceptedIds"]` | `event.responses.accepted_uids` |
-  | `member["firstName"]` | `member.first_name` |
-  | `member["subGroups"]`, `member["roles"]` | `member.subgroup_uids`, `member.role_uids` |
-  | `member["fields"]` | `member.custom_fields` |
-  | `event.get("description")` | `event.description` |
-  | `"location" in event` | `event.location is not None` |
-  | `event["recipients"]["group"]["id"]` | `event.group_uid` |
-
-  Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json", exclude_unset=True)` on any of the objects returns a dictionary with the old names.
-
-  A few less used values are still dictionaries with Spond's own names, for example `event.recipients`, `event.tasks` and `post.poll`.
-- **Methods that change something are now on the object itself:**
-
-  | Version 1 | Version 2 |
-  |---|---|
-  | `s.update_event(uid, {"heading": "New"})` | `event.update(heading="New")` |
-  | `s.invite_to_event(uid, member_ids)` | `event.invite(member_uids)` |
-  | `s.change_response(uid, member_id, {"accepted": "true"})` | `event.change_response(member_uid, accepted=True)` |
-  | `s.get_event_attendance_xlsx(uid)` | `event.get_attendance_xlsx()` |
-  | `s.get_lineups(uid)` | `match.get_lineups()` |
-  | `s.create_post_comment(post_id, text)` | `post.add_comment(text)` |
-  | `s.update_member(group_id, member)` | `member.save()` |
-  | `s.get_members_xlsx(group_id)` | `group.get_members_xlsx()` |
-  | `s.send_message(text, user, group_uid)` | `person.send_message(text)`, with `person = await s.get_person(user)` |
-  | `s.send_message(text, chat_id=chat_id)` | `chat.send(text)` |
-
-  - Get the object first, for example with `event = await s.get_event(uid)`.
-  - The methods update the object, and return nothing. The exceptions are the `get_...()` methods, and `add_comment()`, which returns the new comment.
-  - Only a `Match` has `get_lineups()`. Check with `isinstance(event, Match)`.
-  - `send_message()` uses the group the person was found in. `get_person()` uses the first group with that person. To choose the group, find the member in `(await s.get_group(group_uid)).members`.
-- **Arguments have new names**, to match the attributes: `group_uid`, `subgroup_uid`, `member_uids`, `prev_uid` and `club_uid` instead of `group_id`, `subgroup_id`, `member_ids`, `prev_id` and `club_id`. `create_event()` has `start_time` and `end_time` instead of `start` and `end`.
-- **`get_events()` uses the time of day in its filters.** In version 1, only the date was used. The times must be timezone-aware, for example `datetime.now(UTC)`.
-- **`None` clears a field in `update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
+- **Methods return objects instead of dictionaries**, so `event["heading"]` is now `event.heading`.
+- **Methods that change something are on the object itself**, so `s.update_event(uid, {"heading": "New"})` is now `event.update(heading="New")`.
+- **`None` clears a field in `update()`.** In version 1, `None` kept the current value.
+- **Arguments have new names**, to match the attributes, such as `group_uid` instead of `group_id`.
+- **`get_events()` uses the time of day in its filters**, and the times must have a time zone. In version 1, only the date was used.
+- **`pydantic` 2.14 or newer is required.**
 
 ### New
 
