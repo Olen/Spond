@@ -239,7 +239,7 @@ These checks are enforced on PRs.
 - `main` has the current version. Most PRs should go there.
 - Branches named after a major version, such as `v2`, are for versions that are developed or maintained next to `main`.
 
-A new version is released when `version` in `pyproject.toml` is changed on one of these branches. Versions such as `1.3.0b1` are published as pre-releases, which `pip` only installs when asked to: `pip install --pre spond`.
+A new version is released when `version` in `pyproject.toml` is changed on one of these branches. `CHANGELOG.md` must have a section for it, which is used as the release notes. Versions such as `1.3.0b1` are published as pre-releases, which `pip` only installs when asked to: `pip install --pre spond`.
 
 ### Keeping a PR up to date with `main`
 
