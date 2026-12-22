@@ -22,7 +22,7 @@ import json
 from abc import ABC
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import Any, ClassVar, Concatenate, Literal, ParamSpec, TypeVar
+from typing import Any, ClassVar, Concatenate, Literal, ParamSpec, Self, TypeVar
 
 import aiohttp
 
@@ -30,6 +30,7 @@ from spond import (
     AuthenticationError,
     JSONDict,
     LoginAttemptsExceeded,
+    SpondAPIError,
     TwoFactorCodeProvider,
     TwoFactorRequired,
 )
@@ -109,6 +110,13 @@ class _SpondBase(ABC):
         self._login_lockout: LoginAttemptsExceeded | None = None
         self._login_task: asyncio.Task[None] | None = None
 
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """Close the session."""
+        await self.clientsession.close()
+
     @property
     def auth_headers(self) -> dict[str, str]:
         """Headers required for authenticated requests: JSON content-type plus
@@ -150,7 +158,7 @@ class _SpondBase(ABC):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         send = getattr(self.clientsession, method)
@@ -160,10 +168,10 @@ class _SpondBase(ABC):
 
     @staticmethod
     async def _raise_if_failed(r: aiohttp.ClientResponse) -> None:
-        """Raise `ValueError` with the status and body of a failed response."""
+        """Raise `SpondAPIError` with the status and body of a failed response."""
         if not r.ok:
             error_details = await r.text()
-            raise ValueError(f"Request failed with status {r.status}: {error_details}")
+            raise SpondAPIError(r.status, error_details)
 
     async def login(self) -> None:
         """Authenticate against the Spond API and store the access token.
@@ -190,7 +198,7 @@ class _SpondBase(ABC):
             The account is locked (`outOfLoginAttempts`, code 1002).
         AuthenticationError
             The response did not include a usable access token.
-        ValueError
+        SpondAPIError
             The request failed, for example during an outage at Spond. The
             client can be used again.
         """
@@ -481,13 +489,12 @@ class _SpondBase(ABC):
         """POST JSON and return the object body, or ``{}`` when there is none."""
         async with self.clientsession.post(url, json=payload) as response:
             # The body is left out of the errors, as it may contain tokens.
-            outage = f"Login request failed with status {response.status}."
             if not response.ok and response.status >= 500:
-                raise ValueError(outage)
+                raise SpondAPIError(response.status)
             result = await _read_json_object(response)
             # Spond explains a refused login in the body.
             if not response.ok and not result:
-                raise ValueError(outage)
+                raise SpondAPIError(response.status)
             return result
 
     @staticmethod

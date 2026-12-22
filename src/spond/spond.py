@@ -12,7 +12,12 @@ from __future__ import annotations
 from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 
-from . import JSONDict
+from . import (
+    EventNotFoundError,
+    GroupNotFoundError,
+    JSONDict,
+    PersonNotFoundError,
+)
 from ._event_template import _EVENT_TEMPLATE
 from .base import _SpondBase
 
@@ -44,16 +49,9 @@ class Spond(_SpondBase):
     refresh, set the relevant attribute to `None` and call the `get_*` method
     again, or call the underlying `get_*s()` method directly.
 
-    Remember to close the underlying aiohttp session when finished:
-
-    ```python
-    s = Spond(username="...", password="...")
-    try:
-        groups = await s.get_groups()
-        ...
-    finally:
-        await s.clientsession.close()
-    ```
+    Use the client in an `async with` block, which closes the underlying
+    aiohttp session at the end. If the client has to live longer than a block,
+    call `await s.clientsession.close()` when finished.
 
     Example
     -------
@@ -62,11 +60,12 @@ class Spond(_SpondBase):
     from spond import spond
 
     async def main() -> None:
-        s = spond.Spond(username="me@example.invalid", password="secret")
-        groups = await s.get_groups()
-        for g in groups:
-            print(g["name"])
-        await s.clientsession.close()
+        async with spond.Spond(
+            username="me@example.invalid", password="secret"
+        ) as s:
+            groups = await s.get_groups()
+            for g in groups:
+                print(g["name"])
 
     asyncio.run(main())
     ```
@@ -161,7 +160,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self._API_BASE_URL}profile"
@@ -187,7 +186,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}groups/"
@@ -214,7 +213,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        KeyError
+        GroupNotFoundError
             If no group with the given id is found (or the user has no groups).
         """
         return await self._get_entity(self._GROUP, uid)
@@ -246,7 +245,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        KeyError
+        PersonNotFoundError
             If no match is found across any group or guardian.
         """
         groups = self.groups or await self.get_groups()
@@ -259,7 +258,7 @@ class Spond(_SpondBase):
                         if self._match_person(guardian, user):
                             return guardian
         errmsg = f"No person matched with identifier '{user}'."
-        raise KeyError(errmsg)
+        raise PersonNotFoundError(errmsg)
 
     @staticmethod
     def _match_person(person: JSONDict, match_str: str) -> bool:
@@ -333,8 +332,9 @@ class Spond(_SpondBase):
         ------
         ValueError
             Raised when `max_timestamp` is timezone-naive, when `prev_id` is
-            given without `max_timestamp`, or when the request to the API
-            fails.
+            given without `max_timestamp`.
+        SpondAPIError
+            Raised when the request to the API fails.
 
         Example
         -------
@@ -402,7 +402,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}posts"
@@ -463,8 +463,9 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `due` is timezone-naive, or when the request to the
-            API fails.
+            Raised when `due` is timezone-naive.
+        SpondAPIError
+            Raised when the request to the API fails.
         """
         if due.utcoffset() is None:
             raise ValueError("`due` must be a timezone-aware datetime.")
@@ -505,7 +506,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}posts/{post_id}/comments"
@@ -517,7 +518,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         async with self._request("post", url, json=data) as r:
@@ -547,7 +548,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         if not self._auth:
@@ -637,9 +638,10 @@ class Spond(_SpondBase):
         ------
         ValueError
             Neither `chat_id` nor both of `user`/`group_uid` were supplied —
-            the call has no way to identify the target chat — or the request
-            to the API failed.
-        KeyError
+            the call has no way to identify the target chat.
+        SpondAPIError
+            Raised when the request to the API fails.
+        PersonNotFoundError
             `user` was given but doesn't match any member or guardian in any
             of the authenticated user's groups (propagated from
             `get_person`).
@@ -737,10 +739,8 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
-            Raised when the request to the API fails. This occurs if the response
-            status code indicates an error (e.g., 4xx or 5xx). The error message
-            includes the HTTP status code and the response body for debugging purposes.
+        SpondAPIError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/"
         params = {
@@ -787,9 +787,9 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        KeyError
+        EventNotFoundError
             If `uid` is blank or no event with that id exists.
-        ValueError
+        SpondAPIError
             If the API returns any other error.
         """
         return await self._get_entity(self._EVENT, uid)
@@ -844,9 +844,10 @@ class Spond(_SpondBase):
         ------
         ValueError
             Raised when `start` or `end` is timezone-naive, when both
-            `member_ids` and `invite_all` are given, or when the request to
-            the API fails.
-        KeyError
+            `member_ids` and `invite_all` are given.
+        SpondAPIError
+            Raised when the request to the API fails.
+        GroupNotFoundError
             Raised when `invite_all` is set and no group with `group_id` is
             found.
         """
@@ -939,9 +940,10 @@ class Spond(_SpondBase):
         ------
         ValueError
             Raised when neither or both of `member_ids` and `invite_all` are
-            given, when a member is not in the event's group, or when the
-            request to the API fails.
-        KeyError
+            given, or when a member is not in the event's group.
+        SpondAPIError
+            Raised when the request to the API fails.
+        EventNotFoundError
             Raised when no event with the given id is found.
         """
         if invite_all == (member_ids is not None):
@@ -1017,10 +1019,11 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `updates` has a key that can't be updated, or when
-            the request to the API fails. Use `invite_to_event()` to add
-            recipients.
-        KeyError
+            Raised when `updates` has a key that can't be updated. Use
+            `invite_to_event()` to add recipients.
+        SpondAPIError
+            Raised when the request to the API fails.
+        EventNotFoundError
             Raised when no event with the given id is found.
         """
         if "recipients" in updates:
@@ -1071,7 +1074,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/export"
@@ -1118,7 +1121,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/lineups"
@@ -1145,7 +1148,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}lineups/formations"
@@ -1184,7 +1187,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/responses/{user}"
@@ -1197,7 +1200,7 @@ class Spond(_SpondBase):
 
         Events are fetched directly by uid. Groups are looked up in
         `self.groups`, triggering a fetch via `get_groups()` if the cache is
-        empty, then linearly scanned for a matching `id`. Raises `KeyError`
+        empty, then linearly scanned for a matching `id`. Raises an error
         when nothing matches, also when the account has no groups.
 
         Parameters
@@ -1214,9 +1217,9 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        KeyError
+        EventNotFoundError, GroupNotFoundError
             No entity with that id was found.
-        ValueError
+        SpondAPIError
             The event fetch failed with a non-404 API error.
         NotImplementedError
             `entity_type` is something other than `"event"` or `"group"`.
@@ -1236,12 +1239,12 @@ class Spond(_SpondBase):
 
         errmsg = f"No {entity_type} with id='{uid}'."
         if not entities:
-            raise KeyError(errmsg)
+            raise GroupNotFoundError(errmsg)
 
         for entity in entities:
             if entity["id"] == uid:
                 return entity
-        raise KeyError(errmsg)
+        raise GroupNotFoundError(errmsg)
 
     async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
         """Fetch a single event from the singular endpoint.
@@ -1251,14 +1254,14 @@ class Spond(_SpondBase):
         """
         if not uid:
             # `sponds/` with no uid is the list endpoint.
-            raise KeyError(f"No event with id='{uid}'.")
+            raise EventNotFoundError(f"No event with id='{uid}'.")
         url = f"{self.api_url}sponds/{uid}"
         params = {"includeComments": "true"}
         async with self.clientsession.get(
             url, headers=self.auth_headers, params=params
         ) as r:
             if r.status == 404:
-                raise KeyError(f"No event with id='{uid}'.")
+                raise EventNotFoundError(f"No event with id='{uid}'.")
             await self._raise_if_failed(r)
             return await r.json()
 
@@ -1285,7 +1288,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
 
@@ -1312,7 +1315,7 @@ class Spond(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}group/{group_id}/exportMembers"
