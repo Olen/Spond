@@ -11,6 +11,7 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 
 - Python 3.11 or later
 - `aiohttp` 3.14.4 or later
+- `pydantic` 2.14 or later
 
 ## Usage
 
@@ -27,10 +28,9 @@ password = 'Pa55worD'
 group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
 
 async def main():
-    s = spond.Spond(username=username, password=password)
-    group = await s.get_group(group_id)
-    print(group['name'])
-    await s.clientsession.close()
+    async with spond.Spond(username=username, password=password) as s:
+        group = await s.get_group(group_id)
+        print(group['name'])
 
 asyncio.run(main())
 
@@ -46,8 +46,7 @@ import asyncio
 from spond import TwoFactorRequired, spond
 
 async def main():
-    s = spond.Spond(username="me@example.invalid", password="secret")
-    try:
+    async with spond.Spond(username="me@example.invalid", password="secret") as s:
         try:
             groups = await s.get_groups()
         except TwoFactorRequired as challenge:
@@ -55,8 +54,6 @@ async def main():
             await s.login_2fa(input("SMS code: "))
             groups = await s.get_groups()
         print(groups)
-    finally:
-        await s.clientsession.close()
 
 asyncio.run(main())
 ```
@@ -85,7 +82,17 @@ await s.refresh_access_token()
 
 After a login or a refresh, the tokens are in `s.token` and `s.refresh_token`. Store them as securely as your password.
 
-A token is not renewed by itself. When it has expired, requests raise `ValueError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
+A token is not renewed by itself. When it has expired, requests raise `SpondAPIError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
+
+### Errors
+
+These errors are all a `SpondError`, and can be imported from `spond`:
+
+- `SpondAPIError`: the request failed. The HTTP status is in `status`, and the answer from Spond in `body`.
+- `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError`: nothing was found. They are all a `SpondNotFoundError`.
+- `AuthenticationError`: the login failed.
+
+Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
 
 ## Key methods
 

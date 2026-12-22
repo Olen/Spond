@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0b1
+
+### Breaking changes
+
+- `pydantic` 2.14 or newer is required.
+
+### New
+
+- **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
+- **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
+
 ## 1.3.0b1
 
 This is a beta. Install it with `pip install spond==1.3.0b1`.

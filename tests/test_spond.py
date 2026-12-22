@@ -11,7 +11,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import pytest_asyncio
 
-from spond import AuthenticationError, LoginAttemptsExceeded, TwoFactorRequired
+from spond import (
+    AuthenticationError,
+    EventNotFoundError,
+    GroupNotFoundError,
+    LoginAttemptsExceeded,
+    PersonNotFoundError,
+    SpondAPIError,
+    TwoFactorRequired,
+)
 from spond.base import _SpondBase
 from spond.club import SpondClub
 from spond.spond import Spond
@@ -88,10 +96,10 @@ class TestEventMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_event__not_found_raises_keyerror(
+    async def test_get_event__not_found_raises(
         self, mock_get: MagicMock, mock_token: str
     ) -> None:
-        """A 404 from the singular endpoint surfaces as KeyError."""
+        """A 404 from the singular endpoint surfaces as EventNotFoundError."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -99,17 +107,17 @@ class TestEventMethods:
         mock_get.return_value.__aenter__.return_value.ok = False
         mock_get.return_value.__aenter__.return_value.status = 404
 
-        with pytest.raises(KeyError):
+        with pytest.raises(EventNotFoundError):
             await s.get_event("UNKNOWN")
 
         await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_event__api_error_raises_valueerror(
+    async def test_get_event__api_error_raises(
         self, mock_get: MagicMock, mock_token: str
     ) -> None:
-        """Other non-2xx responses surface as ValueError with the status."""
+        """Other non-2xx responses surface as SpondAPIError with the status."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -120,7 +128,7 @@ class TestEventMethods:
             return_value="Internal Server Error"
         )
 
-        with pytest.raises(ValueError, match="500"):
+        with pytest.raises(SpondAPIError, match="500"):
             await s.get_event("ID1")
 
         await s.clientsession.close()
@@ -137,7 +145,7 @@ class TestEventMethods:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
-        with pytest.raises(KeyError):
+        with pytest.raises(EventNotFoundError):
             await s.get_event(uid)
 
         await s.clientsession.close()
@@ -420,7 +428,7 @@ class TestEventMethods:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.update_member(group_id="GID1", member={"id": "M1"})
         await s.clientsession.close()
 
@@ -461,13 +469,13 @@ class TestGroupMethods:
     async def test_get_group__no_match_raises_exception(
         self, mock_groups: list[JSONDict], mock_token: str
     ) -> None:
-        """Test that a non-matched `id` raises KeyError."""
+        """Test that a non-matched `id` raises GroupNotFoundError."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.groups = mock_groups
         s.token = mock_token
 
-        with pytest.raises(KeyError):
+        with pytest.raises(GroupNotFoundError):
             await s.get_group("ID3")
 
         await s.clientsession.close()
@@ -476,20 +484,20 @@ class TestGroupMethods:
     async def test_get_group__blank_id_raises_exception(
         self, mock_groups: list[JSONDict], mock_token: str
     ) -> None:
-        """Test that a blank `id` raises KeyError."""
+        """Test that a blank `id` raises GroupNotFoundError."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.groups = mock_groups
         s.token = mock_token
 
-        with pytest.raises(KeyError):
+        with pytest.raises(GroupNotFoundError):
             await s.get_group("")
 
         await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_group__no_groups_available_raises_keyerror(
+    async def test_get_group__no_groups_available_raises(
         self, mock_get: MagicMock, mock_token: str
     ) -> None:
         """Spond returns an empty list for an account without groups."""
@@ -497,11 +505,25 @@ class TestGroupMethods:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
-        with pytest.raises(KeyError):
+        with pytest.raises(GroupNotFoundError):
             await s.get_group("ID1")
         await s.clientsession.close()
 
         await s.clientsession.close()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_person__no_match_raises(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=[{"id": "ID1", "members": []}]
+        )
+        async with Spond(MOCK_USERNAME, MOCK_PASSWORD) as s:
+            s.token = mock_token
+
+            with pytest.raises(PersonNotFoundError, match="Nobody"):
+                await s.get_person("Nobody")
 
 
 class TestSendMessage:
@@ -594,7 +616,7 @@ class TestExportMethod:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.get_event_attendance_xlsx(uid="ID1")
         await s.clientsession.close()
 
@@ -642,7 +664,7 @@ class TestExportMembersMethod:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.get_members_xlsx(group_id="GID1")
         await s.clientsession.close()
 
@@ -772,7 +794,7 @@ class TestLineupMethods:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.get_lineups(uid="ID1")
         await s.clientsession.close()
 
@@ -790,7 +812,7 @@ class TestLineupMethods:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.get_formations()
         await s.clientsession.close()
         assert s.formations is None
@@ -979,7 +1001,7 @@ class TestPostMethods:
             return_value="Unauthorized"
         )
 
-        with pytest.raises(ValueError, match="401"):
+        with pytest.raises(SpondAPIError, match="401"):
             await s.get_posts()
 
         await s.clientsession.close()
@@ -1041,7 +1063,7 @@ class TestCreateMethods:
         s.token = mock_token
         self._mock_post_response(mock_post, {}, ok=False)
 
-        with pytest.raises(ValueError, match="400"):
+        with pytest.raises(SpondAPIError, match="400"):
             await s.create_post("GID1", "Title", "Body")
         await s.clientsession.close()
 
@@ -1240,7 +1262,7 @@ class TestFailedRequests:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
-        with pytest.raises(ValueError, match="401: Not authenticated"):
+        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
             await getattr(s, method)(*args)
         await s.clientsession.close()
 
@@ -1276,7 +1298,7 @@ class TestFailedRequests:
             {"id": "GID1", "members": [{"id": "M1", "profile": {"id": "PROFILE1"}}]}
         ]
 
-        with pytest.raises(ValueError, match="401: Not authenticated"):
+        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
             await getattr(s, method)(**kwargs)
         await s.clientsession.close()
 
@@ -1294,7 +1316,7 @@ class TestFailedRequests:
         event = AsyncMock(return_value={"id": "ID1"})
         monkeypatch.setattr(s, "_fetch_event_by_uid", event)
 
-        with pytest.raises(ValueError, match="401: Not authenticated"):
+        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
             await s.update_event("ID1", {"description": "New"})
         await s.clientsession.close()
 
@@ -1306,7 +1328,7 @@ class TestFailedRequests:
         sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
         sc.token = mock_token
 
-        with pytest.raises(ValueError, match="401: Not authenticated"):
+        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
             await sc.get_transactions("CLUB1")
         await sc.clientsession.close()
 
@@ -1481,7 +1503,7 @@ class TestInviteToEvent:
             return_value="Forbidden"
         )
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await client.invite_to_event("EVENT1", member_ids=["M3"])
         await client.clientsession.close()
 
@@ -2231,7 +2253,7 @@ class TestLoginOutage:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
-        with pytest.raises(ValueError, match="502") as exc_info:
+        with pytest.raises(SpondAPIError, match="502") as exc_info:
             await s.get_groups()
         assert "SECRET" not in str(exc_info.value)
         assert await s.get_groups() == []
@@ -2248,7 +2270,7 @@ class TestLoginOutage:
         mock_post.return_value = error_page
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
-        with pytest.raises(ValueError, match="403"):
+        with pytest.raises(SpondAPIError, match="403"):
             await s.login()
         await s.clientsession.close()
 

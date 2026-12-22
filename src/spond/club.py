@@ -32,11 +32,12 @@ class SpondClub(_SpondBase):
     from spond import club
 
     async def main() -> None:
-        sc = club.SpondClub(username="me@example.invalid", password="secret")
-        txs = await sc.get_transactions(club_id="ABCD1234...", max_items=50)
-        for t in txs:
-            print(t["paidAt"], t["paymentName"], t["paidByName"])
-        await sc.clientsession.close()
+        async with club.SpondClub(
+            username="me@example.invalid", password="secret"
+        ) as sc:
+            txs = await sc.get_transactions(club_id="ABCD1234...", max_items=50)
+            for t in txs:
+                print(t["paidAt"], t["paymentName"], t["paidByName"])
 
     asyncio.run(main())
     ```
@@ -137,7 +138,7 @@ class SpondClub(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}transactions"
