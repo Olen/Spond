@@ -45,7 +45,7 @@ async def main() -> None:
         elif field_id is None:
             print(f"Could not find a custom field called {FIELD_NAME}")
         else:
-            member.custom_fields[field_id] = NEW_VALUE
+            member.custom_fields = {**member.custom_fields, field_id: NEW_VALUE}
             data = member.model_dump(mode="json", exclude_unset=True)
             await s.update_member(group_id, data)
             print(f"Updated {member.full_name}")
