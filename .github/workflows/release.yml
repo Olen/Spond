@@ -9,21 +9,23 @@ on:
       - 'pyproject.toml'
 
 permissions:
-  id-token: write  # Required for OIDC authentication
-  contents: write
+  contents: read
 
-
+# The tag is created last. If a job fails, it can be run again.
 jobs:
-  release:
-    name: 🎯 Create Release & Publish to PyPI
+  build:
+    name: 🏗️ Build package
     runs-on: ubuntu-latest
     if: github.repository_owner == 'Olen'  # Make sure this is not a fork
+    outputs:
+      version: ${{ steps.get_version.outputs.version }}
+      released: ${{ steps.check_tag.outputs.released }}
 
     steps:
       - name: 🛎️ Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Requried to check if a tag exists already
+          fetch-depth: 0  # Required to check if a tag exists already
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -40,7 +42,8 @@ jobs:
         id: get_version
         run: |
           VERSION=$(uv version --short)
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "🔢 Extracted version: $VERSION"
 
       # A merge between release lines can bring the wrong version along.
@@ -52,65 +55,96 @@ jobs:
           fi
 
       # Any pyproject.toml edit triggers this workflow, but only a version bump
-      # is a release. An unchanged version is a no-op, not a failure — so record
-      # it as an output and skip the remaining steps rather than exiting 1.
+      # is a release. An unchanged version skips the remaining steps and jobs.
       - name: 🔍 Check if Git tag exists
         id: check_tag
         run: |
           if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
             echo "⚠️ Tag v${VERSION} already exists. Nothing to release."
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "released=true" >> "$GITHUB_OUTPUT"
           else
             echo "🆕 No tag v${VERSION} yet. Releasing."
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "released=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: 📝 Check that the changelog describes this version
+        if: steps.check_tag.outputs.released == 'false'
+        run: grep -qxF "## $VERSION" CHANGELOG.md
+
+      - name: 🧪 Test with pytest
+        if: steps.check_tag.outputs.released == 'false'
+        run: uv run --locked pytest
+
+      - name: 🏗️ Build package with uv
+        if: steps.check_tag.outputs.released == 'false'
+        run: uv build
+
+      - name: 📦 Store the package
+        if: steps.check_tag.outputs.released == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: 🚀 Publish to PyPI
+    needs: build
+    if: needs.build.outputs.released == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # Required for OIDC authentication
+
+    steps:
+      - name: 📦 Get the package
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - name: 🚀 Publish to PyPI with OpenID
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true  # Lets a failed release be run again
+
+  github-release:
+    name: 🎉 Create GitHub release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: 🛎️ Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Required to find the previous version
+
+      - name: 📝 Get the release notes from the changelog
+        run: |
+          awk -v heading="## $VERSION" '
+            /^## / { in_section = ($0 == heading); next }
+            in_section { print }
+          ' CHANGELOG.md > notes.md
 
       # Notes for a full release cover everything since the last full release,
       # so earlier pre-releases are skipped. `--first-parent` ignores tags that came
       # in by merging another release line.
-      - name: 🔍 Find release type and previous version
-        id: release_type
-        if: steps.check_tag.outputs.exists == 'false'
+      - name: 🎉 Create tag and release
         run: |
           if [[ "$VERSION" =~ (a|b|rc|\.dev)[0-9]+ ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+            OPTIONS=(--prerelease)
             PREVIOUS=$(git describe --tags --abbrev=0 --first-parent)
           else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            # GitHub compares versions, so a v1 fix doesn't replace v2 as latest.
-            echo "make_latest=legacy" >> "$GITHUB_OUTPUT"
+            OPTIONS=()
             PREVIOUS=$(git describe --tags --abbrev=0 --first-parent \
               --exclude '*a[0-9]*' --exclude '*b[0-9]*' --exclude '*rc[0-9]*' --exclude '*.dev[0-9]*')
           fi
-          echo "previous_tag=$PREVIOUS" >> "$GITHUB_OUTPUT"
-
-      - name: "🏷️ Create new tag"
-        if: steps.check_tag.outputs.exists == 'false'
-        uses: rickstaa/action-create-tag@v1
-        id: "tag_create"
-        with:
-          tag: "v${{ env.VERSION }}"
-          tag_exists_error: false
-          message: "✅ Tag Version v${{ env.VERSION }} created"
-
-      - name: 🚀 Create GitHub Release
-        if: steps.check_tag.outputs.exists == 'false'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: 🎉 Release v${{ env.VERSION }}
-          generate_release_notes: true
-          previous_tag: ${{ steps.release_type.outputs.previous_tag }}
-          draft: false
-          prerelease: ${{ steps.release_type.outputs.prerelease }}
-          make_latest: ${{ steps.release_type.outputs.make_latest }}
-
-      - name: 🏗️ Build package with uv
-        if: steps.check_tag.outputs.exists == 'false'
-        run: uv build
-
-      - name: 🚀 Publish to PyPI with OpenID
-        if: steps.check_tag.outputs.exists == 'false'
-        uses: pypa/gh-action-pypi-publish@release/v1
-
+          gh release create "v$VERSION" "${OPTIONS[@]}" \
+            --target "$GITHUB_SHA" \
+            --title "🎉 Release v$VERSION" \
+            --notes "$(cat notes.md)" \
+            --generate-notes \
+            --notes-start-tag "$PREVIOUS"
