@@ -74,6 +74,7 @@ class TestEventMethods:
         )
 
         event = await s.get_event("ID1")
+        await s.clientsession.close()
 
         mock_get.assert_called_once_with(
             "https://api.spond.com/core/v1/sponds/ID1",
@@ -101,6 +102,8 @@ class TestEventMethods:
         with pytest.raises(KeyError):
             await s.get_event("UNKNOWN")
 
+        await s.clientsession.close()
+
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_event__api_error_raises_valueerror(
@@ -120,6 +123,8 @@ class TestEventMethods:
         with pytest.raises(ValueError, match="500"):
             await s.get_event("ID1")
 
+        await s.clientsession.close()
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("uid", ["", None])
     @patch("aiohttp.ClientSession.get")
@@ -134,6 +139,8 @@ class TestEventMethods:
 
         with pytest.raises(KeyError):
             await s.get_event(uid)
+
+        await s.clientsession.close()
         mock_get.assert_not_called()
 
     @pytest.mark.asyncio
@@ -156,7 +163,7 @@ class TestEventMethods:
         )
 
         await s.get_event("ID1")
-
+        await s.clientsession.close()
         s.login.assert_awaited_once()
         assert (
             mock_get.call_args.kwargs["headers"]["Authorization"]
@@ -195,6 +202,7 @@ class TestEventMethods:
         )
 
         result = await s.update_event(uid="ID1", updates={"heading": "New"})
+        await s.clientsession.close()
 
         assert result == api_response
         # The cached events list should NOT be what we returned.
@@ -352,6 +360,7 @@ class TestEventMethods:
         )
 
         response = await s.change_response(uid="ID1", user="PID3", payload=mock_payload)
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/sponds/ID1/responses/PID3"
         mock_put.assert_called_once_with(
@@ -385,6 +394,7 @@ class TestEventMethods:
         )
 
         response = await s.update_member(group_id="GID1", member=mock_payload)
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/group/GID1/member"
         mock_put.assert_called_once_with(
@@ -440,6 +450,7 @@ class TestGroupMethods:
         s.groups = mock_groups
         s.token = mock_token
         g = await s.get_group("ID2")
+        await s.clientsession.close()
 
         assert g == {
             "id": "ID2",
@@ -459,6 +470,8 @@ class TestGroupMethods:
         with pytest.raises(KeyError):
             await s.get_group("ID3")
 
+        await s.clientsession.close()
+
     @pytest.mark.asyncio
     async def test_get_group__blank_id_raises_exception(
         self, mock_groups: list[JSONDict], mock_token: str
@@ -472,6 +485,8 @@ class TestGroupMethods:
         with pytest.raises(KeyError):
             await s.get_group("")
 
+        await s.clientsession.close()
+
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_group__no_groups_available_raises_keyerror(
@@ -484,6 +499,8 @@ class TestGroupMethods:
 
         with pytest.raises(KeyError):
             await s.get_group("ID1")
+        await s.clientsession.close()
+
         await s.clientsession.close()
 
 
@@ -508,6 +525,7 @@ class TestSendMessage:
         mock_post.return_value.json = AsyncMock(return_value=api_response)
 
         result = await s.send_message(text="hello", chat_id="CHAT1")
+        await s.clientsession.close()
 
         assert result == api_response  # was a coroutine before the fix
         mock_post.assert_called_once()
@@ -534,6 +552,8 @@ class TestSendMessage:
         with pytest.raises(ValueError, match="user and group_uid"):
             await s.send_message(text="hello", group_uid="GROUP1")
 
+        await s.clientsession.close()
+
 
 class TestExportMethod:
     @pytest.mark.asyncio
@@ -549,6 +569,7 @@ class TestExportMethod:
         )
 
         data = await s.get_event_attendance_xlsx(uid="ID1")
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/sponds/ID1/export"
         mock_get.assert_called_once_with(
@@ -594,6 +615,7 @@ class TestExportMembersMethod:
         )
 
         data = await s.get_members_xlsx(group_id="GID1")
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/group/GID1/exportMembers"
         mock_get.assert_called_once_with(
@@ -622,6 +644,7 @@ class TestExportMembersMethod:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_members_xlsx(group_id="GID1")
+        await s.clientsession.close()
 
 
 class TestLineupMethods:
@@ -678,6 +701,7 @@ class TestLineupMethods:
         )
 
         lineups = await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/sponds/ID1/lineups"
         mock_get.assert_called_once_with(
@@ -702,6 +726,7 @@ class TestLineupMethods:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         lineups = await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
         assert lineups == []
 
@@ -720,6 +745,7 @@ class TestLineupMethods:
         )
 
         formations = await s.get_formations()
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/lineups/formations"
         mock_get.assert_called_once_with(
@@ -748,6 +774,7 @@ class TestLineupMethods:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -765,6 +792,7 @@ class TestLineupMethods:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_formations()
+        await s.clientsession.close()
         assert s.formations is None
 
 
@@ -805,6 +833,7 @@ class TestPostMethods:
         )
 
         posts = await s.get_posts()
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/posts/"
         mock_get.assert_called_once_with(
@@ -837,6 +866,7 @@ class TestPostMethods:
         )
 
         posts = await s.get_posts(group_id="GID1")
+        await s.clientsession.close()
 
         mock_get.assert_called_once_with(
             "https://api.spond.com/core/v1/posts/",
@@ -866,6 +896,7 @@ class TestPostMethods:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         await s.get_posts(max_posts=5)
+        await s.clientsession.close()
 
         call_params = mock_get.call_args[1]["params"]
         assert call_params["max"] == "5"
@@ -883,6 +914,7 @@ class TestPostMethods:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         await s.get_posts(include_comments=False)
+        await s.clientsession.close()
 
         call_params = mock_get.call_args[1]["params"]
         assert call_params["includeComments"] == "false"
@@ -904,6 +936,8 @@ class TestPostMethods:
 
         with pytest.raises(ValueError, match="401"):
             await s.get_posts()
+
+        await s.clientsession.close()
 
 
 class TestCreateMethods:
@@ -935,6 +969,7 @@ class TestCreateMethods:
         self._mock_post_response(mock_post, {"id": "POST1"})
 
         result = await s.create_post("GID1", "Title", "Body")
+        await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/posts",
@@ -963,6 +998,7 @@ class TestCreateMethods:
 
         with pytest.raises(ValueError, match="400"):
             await s.create_post("GID1", "Title", "Body")
+        await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -974,6 +1010,7 @@ class TestCreateMethods:
         self._mock_post_response(mock_post, {"id": "C1", "text": "Hi"})
 
         result = await s.create_post_comment("POST1", "Hi")
+        await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/posts/POST1/comments",
@@ -994,6 +1031,7 @@ class TestCreateMethods:
 
         start = datetime(2026, 11, 16, 16, 0, tzinfo=timezone(timedelta(hours=1)))
         result = await s.create_event("GID1", "Training", start)
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert mock_post.call_args.args == ("https://api.spond.com/core/v1/sponds",)
@@ -1025,6 +1063,7 @@ class TestCreateMethods:
 
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         await s.create_event("GID1", "Training", start, invite_all=True)
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert payload["recipients"]["groupMembers"] == ["M1", "M2"]
@@ -1042,6 +1081,7 @@ class TestCreateMethods:
             await s.create_event(
                 "GID1", "Training", start, member_ids=["M1"], invite_all=True
             )
+        await s.clientsession.close()
         mock_post.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1057,6 +1097,7 @@ class TestCreateMethods:
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         end = datetime(2026, 11, 16, 16, 30, tzinfo=UTC)
         await s.create_event("GID1", "Training", start, end=end, member_ids=["M2"])
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert payload["openEnded"] is False
@@ -1070,6 +1111,7 @@ class TestCreateMethods:
 
         with pytest.raises(ValueError, match="timezone-aware"):
             await s.create_event("GID1", "Training", datetime(2026, 11, 16, 15, 0))
+        await s.clientsession.close()
 
 
 class TestInviteToEvent:
@@ -1260,6 +1302,7 @@ class TestLogin:
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         await s.login()
+        await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/auth2/login",
@@ -1280,6 +1323,8 @@ class TestLogin:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(AuthenticationError):
             await s.login()
+
+        await s.clientsession.close()
         assert s.token is None
 
 
@@ -1295,6 +1340,7 @@ class TestClubLogin:
 
         sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
         await sc.login()
+        await sc.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/club/v1/login",
