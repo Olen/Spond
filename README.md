@@ -195,6 +195,10 @@ Use `max_timestamp` to get posts from a given time and earlier. To get the next 
 ### create_post(group_id, title, body, comments_disabled=False)
 Publish a post on a group wall. Members are notified as for any other post.
 
+### create_poll(group_id, question, options, due, description="", multiple_choice=False, hide_votes=False, comments_disabled=False)
+Publish a poll on a group wall. `options` is a list of answers, and `due` must be a timezone-aware datetime.
+Members are notified as for any other poll.
+
 ### create_post_comment(post_id, text)
 Add a comment to a post.
 

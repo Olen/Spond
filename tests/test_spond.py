@@ -1047,6 +1047,55 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
+    async def test_create_poll__happy_path(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        self._mock_post_response(mock_post, {"id": "POST1"})
+
+        due = datetime(2027, 1, 20, 21, 0, tzinfo=timezone(timedelta(hours=1)))
+        result = await s.create_poll(
+            "GID1", "Which day?", ["Monday", "Friday"], due, multiple_choice=True
+        )
+        await s.clientsession.close()
+
+        mock_post.assert_called_once_with(
+            "https://api.spond.com/core/v1/posts",
+            json={
+                "type": "POLL",
+                "groupId": "GID1",
+                "commentsDisabled": False,
+                "poll": {
+                    "type": "TEXT",
+                    "question": "Which day?",
+                    "description": "",
+                    "options": [{"text": "Monday"}, {"text": "Friday"}],
+                    "dueBy": "2027-01-20T20:00:00.000Z",
+                    "multipleChoice": True,
+                    "hideVotes": False,
+                },
+            },
+            headers=self.MOCK_HEADERS,
+        )
+        assert result == {"id": "POST1"}
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_create_poll__naive_deadline_raises(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        with pytest.raises(ValueError, match="timezone-aware"):
+            await s.create_poll("GID1", "Which day?", ["Monday"], datetime(2027, 1, 20))
+        await s.clientsession.close()
+
+        mock_post.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
     async def test_create_post_comment__happy_path(
         self, mock_post: MagicMock, mock_token: str
     ) -> None:
@@ -1178,6 +1227,7 @@ class TestFailedRequests:
             ("get_members_xlsx", ["GID1"]),
             ("send_message", ["Hi", None, None, "CHAT1"]),
             ("create_post", ["GID1", "Title", "Body"]),
+            ("create_poll", ["GID1", "Q?", ["A"], datetime(2027, 1, 20, tzinfo=UTC)]),
             ("create_post_comment", ["POST1", "Hi"]),
             ("change_response", ["ID1", "M1", {"accepted": "true"}]),
             ("update_member", ["GID1", {"id": "M1"}]),
