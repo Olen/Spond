@@ -265,8 +265,8 @@ class TestEventMethods:
         [
             ("description", "Old", ""),
             ("commentsDisabled", True, False),
-            ("rsvpDate", "2026-12-24T12:00:00Z", None),
-            ("matchInfo", {"teamName": "Us"}, None),
+            ("maxAccepted", 10, 0),
+            ("attachments", [{"id": "A1"}], []),
         ],
     )
     @patch("aiohttp.ClientSession.post")
@@ -287,6 +287,21 @@ class TestEventMethods:
 
         assert payload[key] == new
         assert payload["heading"] == "Training"
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    @patch("aiohttp.ClientSession.get")
+    async def test_update_event__none_keeps_the_current_value(
+        self, mock_get: MagicMock, mock_post: MagicMock
+    ) -> None:
+        event = {"id": "ID1", "heading": "Training", "description": "Old"}
+
+        payload = await self._update_event_payload(
+            event, {"heading": "New", "description": None}, mock_get, mock_post
+        )
+
+        assert payload["heading"] == "New"
+        assert payload["description"] == "Old"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

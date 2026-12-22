@@ -866,8 +866,9 @@ class Spond(_SpondBase):
         uid : str
             UID of the event to update.
         updates : JSONDict
-            Mapping of keys to new values. Values are used as given, so
-            `False`, `""` and `None` can be used to clear a field. Example:
+            Mapping of keys to new values. Fields that are left out, or set
+            to `None`, keep their current value. Use an empty value such as
+            `""` or `[]` to clear a field. Example:
 
             ```python
             await s.update_event(uid, {"description": "New description"})
@@ -898,7 +899,7 @@ class Spond(_SpondBase):
 
         base_event = self._EVENT_TEMPLATE.copy()
         for key in base_event:
-            if key in updates:
+            if updates.get(key) is not None:
                 base_event[key] = updates[key]
             elif event.get(key) is not None:
                 base_event[key] = event[key]
