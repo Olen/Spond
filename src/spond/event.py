@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from pydantic import AwareDatetime, Field
+from pydantic import Field
 
 from . import JSONDict
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
 from .lineup import Lineup
@@ -41,6 +40,9 @@ class Owner(SpondModel):
     last_name: str = ""
     email: str | None = None
     phone_number: str | None = None
+
+    def __str__(self) -> str:
+        return f"Owner(uid={self.uid!r})"
 
 
 class Responses(SpondModel):
@@ -97,13 +99,13 @@ class Event(SaveableModel):
     description: str = ""
     type: str = Field(default="", frozen=True)
     """For example `"EVENT"`, `"RECURRING"` or `"AVAILABILITY"`."""
-    start_time: AwareDatetime | None = Field(default=None, alias="startTimestamp")
-    end_time: AwareDatetime | None = Field(default=None, alias="endTimestamp")
+    start_time: Timestamp | None = Field(default=None, alias="startTimestamp")
+    end_time: Timestamp | None = Field(default=None, alias="endTimestamp")
     open_ended: bool = False
     """The event has no end time. Spond may still set `end_time`."""
     meetup_prior: int = 0
     """Minutes from meeting to start. 0 if there is no separate time to meet."""
-    meetup_time: datetime | None = Field(
+    meetup_time: Timestamp | None = Field(
         default=None, alias="meetupTimestamp", frozen=True
     )
     """When to meet. Change it with `meetup_prior`."""
@@ -122,9 +124,9 @@ class Event(SaveableModel):
     """Members that the logged in user can answer for."""
     max_accepted: int = 0
     """How many can accept before the rest go on the waiting list. 0 is no limit."""
-    rsvp_date: AwareDatetime | None = None
+    rsvp_date: Timestamp | None = None
     """Deadline for answering."""
-    invite_time: datetime | None = Field(default=None, frozen=True)
+    invite_time: Timestamp | None = Field(default=None, frozen=True)
     """When the invitations are sent, if that is later."""
     auto_accept: bool = False
     auto_reminder_type: str = "DISABLED"
@@ -148,7 +150,7 @@ class Event(SaveableModel):
     series_uid: str | None = Field(default=None, alias="seriesId", frozen=True)
     series_ordinal: int | None = Field(default=None, frozen=True)
     modified_from_series: bool = Field(default=False, frozen=True)
-    created_time: datetime | None = Field(default=None, frozen=True)
+    created_time: Timestamp | None = Field(default=None, frozen=True)
     updated: int | None = Field(default=None, frozen=True)
 
     @property
@@ -235,7 +237,7 @@ class Event(SaveableModel):
         }
         url = client._url("sponds", self.uid, "recipients")
         async with client._request("post", url, json=data) as r:
-            updated = type(self).model_validate(await r.json())
+            updated = type(self).from_api(await r.json())
         self._set("responses", updated.responses)
 
     async def change_response(
@@ -269,7 +271,7 @@ class Event(SaveableModel):
         client = self._connected_client
         url = client._url("sponds", self.uid, "responses", member_uid)
         async with client._request("put", url, json=data) as r:
-            self._set("responses", Responses.model_validate(await r.json()))
+            self._set("responses", Responses.from_api(await r.json()))
 
     async def cancel(self, notify: bool = False, reason: str = "") -> None:
         """Cancel the event.
@@ -369,10 +371,10 @@ class Match(Event):
         client = self._connected_client
         url = client._url("sponds", self.uid, "lineups")
         async with client._request("get", url) as r:
-            return [Lineup.model_validate(lineup) for lineup in await r.json()]
+            return [Lineup.from_api(lineup) for lineup in await r.json()]
 
 
 def event_from_api(data: JSONDict, client: Spond) -> Event:
     """Return a `Match` if the event is one, or else an `Event`."""
     event_class = Match if data.get("matchEvent") else Event
-    return event_class.model_validate(data)._connect(client)
+    return event_class.from_api(data)._connect(client)

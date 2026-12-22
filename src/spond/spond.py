@@ -156,7 +156,7 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}profile"
         async with self._request("get", url) as r:
-            self.profile = Profile.model_validate(await r.json())
+            self.profile = Profile.from_api(await r.json())
         return self.profile
 
     async def get_groups(self) -> list[Group]:
@@ -501,7 +501,7 @@ class Spond(_SpondBase):
         params = {"max": str(max_chats)}
         async with self._request("get", url, headers=headers, params=params) as r:
             self.messages = [
-                Chat.model_validate(chat)._connect(self) for chat in await r.json()
+                Chat.from_api(chat)._connect(self) for chat in await r.json()
             ]
         return self.messages
 
@@ -766,5 +766,5 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}lineups/formations"
         async with self._request("get", url) as r:
-            self.formations = [Formation.model_validate(f) for f in await r.json()]
+            self.formations = [Formation.from_api(f) for f in await r.json()]
         return self.formations

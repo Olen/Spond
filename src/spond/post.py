@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import Field
 
 from . import JSONDict
+from ._model import Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
 
@@ -34,7 +34,7 @@ class Post(SaveableModel):
     title: str = ""
     body: str = ""
     """Spond doesn't allow an empty text."""
-    timestamp: datetime | None = Field(default=None, frozen=True)
+    timestamp: Timestamp | None = Field(default=None, frozen=True)
     group_uid: str | None = Field(default=None, alias="groupId", frozen=True)
     subgroup_uids: list[str] = Field(default_factory=list, alias="subGroupIds")
     owner_uid: str | None = Field(default=None, alias="ownerId", frozen=True)
@@ -66,7 +66,7 @@ class Post(SaveableModel):
         url = client._url("posts", self.uid, "comments")
         data = {"text": text, "notifications": {"mentions": []}}
         async with client._request("post", url, json=data) as r:
-            comment = Comment.model_validate(await r.json())
+            comment = Comment.from_api(await r.json())
         self.comments.append(comment)
         return comment
 
@@ -91,4 +91,4 @@ class Post(SaveableModel):
 
 def post_from_api(data: JSONDict, client: Spond) -> Post:
     """Return a `Post` that can be changed."""
-    return Post.model_validate(data)._connect(client)
+    return Post.from_api(data)._connect(client)

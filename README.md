@@ -73,7 +73,8 @@ async def main():
             print(f"Code sent to {challenge.phone_number}")
             await s.login_2fa(input("SMS code: "))
             groups = await s.get_groups()
-        print(groups)
+        for group in groups:
+            print(group.name)
 
 asyncio.run(main())
 ```
@@ -130,6 +131,7 @@ await event.update(description="Bring water", rsvp_date=None)
 - `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
 - Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
 - `None` or an empty value clears a field.
+- `save()` compares with what the object had when it was fetched. If that is a while ago, call `refresh()` on an event first.
 - If Spond refuses, you get a `SpondAPIError`. Your changes are still on the object, so you can correct them and call `save()` again.
 - Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
 - `refresh()` fetches the event again, and drops changes you have not saved.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import copy
+import pickle
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -325,11 +327,51 @@ class TestSave:
         assert event.responses.accepted_uids == ["M1", "M2"]
 
     @pytest.mark.asyncio
+    async def test_same_time_in_another_time_zone_is_no_change(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        assert event.start_time is not None
+        event.start_time = event.start_time.astimezone(timezone(timedelta(hours=1)))
+
+        await event.save()
+
+        assert api.requests == []
+
+    @pytest.mark.asyncio
+    async def test_update_with_one_invalid_value_changes_nothing(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        with pytest.raises(ValueError, match="start_time|startTimestamp"):
+            await event.update(heading="Match", start_time="tomorrow")
+
+        assert event.heading == "Training"
+        assert api.requests == []
+
+    @pytest.mark.asyncio
     async def test_without_client_raises(self) -> None:
         event = Event.model_validate(EVENT)
 
         with pytest.raises(RuntimeError, match="was not fetched"):
             await event.update(heading="Match")
+
+
+@pytest.mark.asyncio
+async def test_deep_copy_shares_the_client(api: FakeApi, event: Event) -> None:
+    api.reply("post", "sponds/E1", reply_to_save(heading="Copy"))
+
+    duplicate = copy.deepcopy(event)
+    await duplicate.update(heading="Copy")
+
+    assert event.heading == "Training"
+    assert duplicate.heading == "Copy"
+
+
+def test_pickle_leaves_out_the_client(event: Event) -> None:
+    pickled = pickle.dumps(event)
+
+    assert b"PASSWORD" not in pickled
+    assert b"TOKEN" not in pickled
+    assert pickle.loads(pickled) == event
 
 
 def test_events_from_different_clients_can_be_equal(event: Event) -> None:

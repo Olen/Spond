@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import Field
 
 from . import JSONDict
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 
 
 class Comment(SpondModel):
@@ -16,7 +14,7 @@ class Comment(SpondModel):
     uid: str = Field(alias="id")
     from_profile_uid: str | None = Field(default=None, alias="fromProfileId")
     """The `uid` of the account that wrote the comment, as in `Person.profile`."""
-    timestamp: datetime | None = None
+    timestamp: Timestamp | None = None
     text: str = ""
     """Empty if the comment is only an image."""
     image: JSONDict | None = None
@@ -24,3 +22,6 @@ class Comment(SpondModel):
     children: list[Comment] = Field(default_factory=list)
     """Replies to this comment."""
     reactions: JSONDict = Field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return f"Comment(uid={self.uid!r})"

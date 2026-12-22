@@ -113,8 +113,11 @@ class _SpondBase(ABC):
         """Stop a login that is still running, and close the session."""
         if self._login_task is not None:
             self._login_task.cancel()
-            await asyncio.wait([self._login_task])
-        await self.clientsession.close()
+        try:
+            if self._login_task is not None:
+                await asyncio.wait([self._login_task])
+        finally:
+            await self.clientsession.close()
 
     @property
     def auth_headers(self) -> dict[str, str]:

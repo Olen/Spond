@@ -24,6 +24,19 @@ class ConnectedModel(SpondModel):
         self._client = client
         return self
 
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """Return a copy that uses the same client."""
+        memo = memo if memo is not None else {}
+        memo[id(self._client)] = self._client
+        return super().__deepcopy__(memo)
+
+    def __getstate__(self) -> dict[Any, Any]:
+        """Leave out the client when pickling, since it has the password."""
+        state = super().__getstate__()
+        private = state["__pydantic_private__"]
+        state["__pydantic_private__"] = {**private, "_client": None}
+        return state
+
     @property
     def _connected_client(self) -> Spond:
         if self._client is None:
@@ -73,7 +86,7 @@ class SaveableModel(ConnectedModel):
             return
 
         reply = await self._send_changes(client, changes)
-        refreshed = type(self).model_validate(reply)
+        refreshed = type(self).from_api(reply)
         saved = refreshed._contents()
 
         ignored = [
@@ -106,8 +119,10 @@ class SaveableModel(ConnectedModel):
         unknown = sorted(set(fields) - set(type(self).model_fields))
         if unknown:
             raise ValueError(f"{type(self).__name__} has no fields called {unknown}")
-        for name, value in fields.items():
-            setattr(self, name, value)
+        # Tried on a copy first, so that an invalid value leaves this object as it was.
+        for target in (self.model_copy(), self):
+            for name, value in fields.items():
+                setattr(target, name, value)
         await self.save()
 
     @abstractmethod

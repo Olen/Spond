@@ -14,6 +14,7 @@ from spond.event import Event, Match
 from spond.group import Group
 from spond.lineup import Lineup
 from spond.person import Member
+from spond.post import Post
 
 if TYPE_CHECKING:
     from spond import JSONDict
@@ -145,7 +146,7 @@ def test_group__nested_objects() -> None:
 
 @pytest.mark.parametrize("value", ["2012-03-99", "", None])
 def test_member__invalid_date_of_birth(value: str | None) -> None:
-    member = Member.model_validate({"id": "M1", "dateOfBirth": value})
+    member = Member.from_api({"id": "M1", "dateOfBirth": value})
 
     assert member.date_of_birth is None
 
@@ -206,3 +207,29 @@ def test_transaction() -> None:
 )
 def test_str__is_short(item: Group | Member | Match, expected: str) -> None:
     assert str(item) == expected
+
+
+def test_repr__does_not_show_personal_details() -> None:
+    member = Member.model_validate(
+        {"id": "M1", "firstName": "Kari", "email": "kari@example.invalid"}
+    )
+
+    assert repr([member]) == "[Member(uid='M1', name='Kari')]"
+
+
+def test_time__uses_the_same_format_as_spond() -> None:
+    dumped = Post.model_validate(
+        {"id": "POST1", "timestamp": "2026-12-01T10:00:00.270Z"}
+    ).model_dump(mode="json", exclude_unset=True)
+
+    assert dumped == {"id": "POST1", "timestamp": "2026-12-01T10:00:00.270Z"}
+
+
+@pytest.mark.parametrize("value", ["02.03.2016", "2016-02-30"])
+def test_member__setting_an_invalid_date_raises(value: str) -> None:
+    member = Member.from_api({"id": "M1", "dateOfBirth": "2016-03-02"})
+
+    with pytest.raises(ValueError, match="date_of_birth|dateOfBirth"):
+        member.date_of_birth = value  # type: ignore[assignment]
+
+    assert member.date_of_birth == date(2016, 3, 2)

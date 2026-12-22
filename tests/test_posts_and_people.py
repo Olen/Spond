@@ -183,7 +183,7 @@ class TestMessages:
     async def test_person_without_account_raises(
         self, api: FakeApi, member: Member
     ) -> None:
-        with pytest.raises(ValueError, match="Per has no Spond account"):
+        with pytest.raises(ValueError, match="'G2' has no Spond account"):
             await member.guardians[1].send_message("Hi")
 
         assert api.requests == []
