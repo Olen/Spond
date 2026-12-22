@@ -676,9 +676,19 @@ class Spond(_SpondBase):
             `formationId` is present only when a formation template was
             applied, and absent when the players were positioned freely.
             Where present, resolve it against `get_formations()`.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/lineups"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -698,9 +708,19 @@ class Spond(_SpondBase):
 
             Note that each position's `name` is a localisation key such as
             `"lineup_football_goalkeeper"`, not a display string.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}lineups/formations"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             self.formations = await r.json()
             return self.formations
 
