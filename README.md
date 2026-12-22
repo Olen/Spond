@@ -196,12 +196,13 @@ Times must have a time zone, such as `datetime.now(UTC)` or `datetime(2027, 1, 2
 `event.responses` has the `uid`s of the members, by what they have answered: `accepted_uids`, `declined_uids`, `unanswered_uids`, `waiting_list_uids` and `unconfirmed_uids`. `all_uids` has everyone who is invited.
 
 ```python
-for uid in event.responses.accepted_uids:
-    person = await s.get_person(uid)
-    print(person.full_name)
+group = await s.get_group(event.group_uid)
+for member in group.members:
+    if member.uid in event.responses.accepted_uids:
+        print(member.full_name)
 ```
 
-A person who has left the group is not found, and raises `PersonNotFoundError`.
+The lists can also have people who are not in the group, for example because they have left it. `get_person(uid)` raises `PersonNotFoundError` for them.
 
 ### Creating an event
 
@@ -394,11 +395,59 @@ await event.update(heading="New heading", description="Bring water")
 - **Comparing:** `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
 - **Looking up:** `{event.uid: event for event in events}` makes it quick to find an event.
 - **Dictionaries and JSON:** `event.model_dump(mode="json", exclude_unset=True)` returns a dictionary with the names Spond uses, and `event.model_dump_json(exclude_unset=True)` returns it as text. Without `exclude_unset`, they also have the fields that are empty.
-- **Dictionaries** are only used where you look something up: `member.custom_fields` by the `uid` of the field, `responses.decline_messages` and `responses.registered_attendance` by the `uid` of the member, and `reactions` by emoji.
+- **Dictionaries** are only used where you [look something up](#dictionaries), such as the custom fields of a member.
 - **Fields that this library doesn't know** are kept, under the name Spond uses.
 - **Printing** an object only shows a few details, so that personal details don't end up in logs by accident.
 
 All the attributes are in the API documentation. The [published version](https://olen.github.io/Spond/) is for version 1 until 2.0 is released. To see it for version 2, run `uv run pdoc --docformat numpy spond` in a copy of this repository.
+
+### Dictionaries
+
+These are the only dictionaries in the results. Use `.get()`, since there is only an entry when there is something to find.
+
+| Dictionary | Look up | To get |
+|---|---|---|
+| `member.custom_fields` | `uid` of a field in `group.field_defs` | The value for this member |
+| `event.responses.decline_messages` | `uid` of a member | The reason for declining |
+| `event.responses.registered_attendance` | `uid` of a member | `"ATTENDED"` or `"ABSENT"` |
+| `reactions` on posts, comments and chat messages | An emoji | Who used it, and when |
+
+The shirt size of everyone in a group, from a custom field called "Shirt size":
+
+```python
+for field in group.field_defs:
+    if field.name == "Shirt size":
+        for member in group.members:
+            print(member.full_name, member.custom_fields.get(field.uid, "not filled in"))
+```
+
+Why people have declined an event:
+
+```python
+group = await s.get_group(event.group_uid)
+for member in group.members:
+    reason = event.responses.decline_messages.get(member.uid)
+    if reason is not None:
+        print(member.full_name, reason.message)
+```
+
+Who came, if the hosts have registered it:
+
+```python
+group = await s.get_group(event.group_uid)
+for member in group.members:
+    if event.responses.registered_attendance.get(member.uid) == "ATTENDED":
+        print(member.full_name)
+```
+
+How many have used each emoji on a post:
+
+```python
+for emoji, people in post.reactions.items():
+    print(emoji, len(people))
+```
+
+`people` is also a dictionary, with the `uid` of each person's account, and the time they reacted.
 
 ## Errors and warnings
 
