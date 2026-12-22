@@ -4,13 +4,19 @@
 Simple, unofficial library with some example scripts to access data from the [Spond](https://spond.com/) API.
 
 > [!WARNING]
-> **Version 2.0 is coming, and it will break existing code.** Groups, events and other results will be objects instead of dictionaries, so `event["heading"]` becomes `event.heading`. [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows what to change.
+> **Version 2 is out as a beta, and it breaks code written for version 1.** Groups, events and other results are objects instead of dictionaries, so `event["heading"]` becomes `event.heading`.
 >
-> Pin `spond` to version 1 now, so that you don't get 2.0 before you are ready:
+> - **Try it:** `pip install spond==2.0.0b1`
+> - **[What version 2 can do](https://github.com/Olen/Spond/blob/v2/README.md)**
+> - **[How to move from version 1](https://github.com/Olen/Spond/blob/v2/MIGRATION.md)**
+>
+> **Pin `spond` to version 1 now**, so that you don't get version 2 before you are ready. When 2.0.0 is released, `pip` installs it for everyone who has no limit on the version:
 >
 > - `requirements.txt`: `spond<2`
 > - `pyproject.toml`: `"spond<2"`
 > - Command line: `pip install "spond<2"`
+
+This page describes version 1.
 
 ## Install
 

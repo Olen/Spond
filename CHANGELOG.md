@@ -3,9 +3,9 @@
 ## 1.3.0
 
 > [!WARNING]
-> **Version 2.0 is coming, and it will break existing code.** Groups, events and other results will be objects instead of dictionaries, so `event["heading"]` becomes `event.heading`. [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows what to change.
+> **Version 2 is out as a beta, and it breaks code written for version 1.** Groups, events and other results are objects instead of dictionaries, so `event["heading"]` becomes `event.heading`. See [what version 2 can do](https://github.com/Olen/Spond/blob/v2/README.md) and [how to move from version 1](https://github.com/Olen/Spond/blob/v2/MIGRATION.md).
 >
-> Pin `spond` to version 1 now, so that you don't get 2.0 before you are ready:
+> Pin `spond` to version 1 now, so that you don't get version 2 before you are ready:
 >
 > - `requirements.txt`: `spond<2`
 > - `pyproject.toml`: `"spond<2"`
