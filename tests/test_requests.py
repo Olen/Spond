@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from spond import SpondAPIError
+
 if TYPE_CHECKING:
     from spond.spond import Spond
 
@@ -91,3 +93,14 @@ async def test_chat__does_not_get_the_access_token(api: FakeApi, client: Spond) 
         "https://chat.example/chats/",
     ]
     assert api.requests[1].headers == {"auth": "CHAT_AUTH"}
+
+
+@pytest.mark.asyncio
+async def test_get_event__failed_login_is_not_a_missing_event(
+    api: FakeApi, client: Spond
+) -> None:
+    client.token = None
+    api.reply("post", "auth2/login", {}, status=404)
+
+    with pytest.raises(SpondAPIError, match="404"):
+        await client.get_event("E1")

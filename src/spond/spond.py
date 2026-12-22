@@ -623,6 +623,9 @@ class Spond(_SpondBase):
             raise EventNotFoundError(f"No event with id='{uid}'.")
         url = self._url("sponds", uid)
         params = {"includeComments": "true"}
+        if not self.token:
+            # Outside the `try`, since a failed login can also have status 404.
+            await self.login()
         try:
             async with self._request("get", url, params=params) as r:
                 data = await r.json()
@@ -736,8 +739,8 @@ class Spond(_SpondBase):
 
         created = await self._post_authenticated(f"{self.api_url}sponds", data)
         # The reply lacks the group.
-        recipients = {"group": {"id": group_uid}}
-        return event_from_api({**created, "recipients": recipients}, self)
+        created.setdefault("recipients", {"group": {"id": group_uid}})
+        return event_from_api(created, self)
 
     @staticmethod
     def _to_api_timestamp(name: str, value: datetime) -> str:
