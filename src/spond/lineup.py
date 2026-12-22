@@ -28,7 +28,7 @@ class LineupPlayer(Substitute):
 
 
 class Lineup(SpondModel):
-    """A line-up for a match, from `Spond.get_lineups()`."""
+    """A line-up for a match, from `Match.get_lineups()`."""
 
     uid: str = Field(alias="id")
     event_uid: str | None = Field(default=None, alias="spondId")

@@ -151,7 +151,7 @@ class _SpondBase(ABC):
     @asynccontextmanager
     async def _request(
         self,
-        method: Literal["get", "post", "put"],
+        method: Literal["get", "post", "put", "delete"],
         url: str,
         *,
         headers: dict[str, str] | None = None,
@@ -159,11 +159,15 @@ class _SpondBase(ABC):
     ) -> AsyncIterator[aiohttp.ClientResponse]:
         """Send a request with `auth_headers`, unless other `headers` are given.
 
+        Logs in first if needed.
+
         Raises
         ------
         SpondAPIError
             Raised when the request to the API fails.
         """
+        if not self.token:
+            await self.login()
         send = getattr(self.clientsession, method)
         async with send(url, headers=headers or self.auth_headers, **kwargs) as r:
             await self._raise_if_failed(r)

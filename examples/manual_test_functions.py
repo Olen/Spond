@@ -67,7 +67,7 @@ async def main() -> None:
 
     # Attendance export
     print("\nGetting attendance report for the first event...")
-    data = await s.get_event_attendance_xlsx(e.uid)
+    data = await event.get_attendance_xlsx()
     with tempfile.NamedTemporaryFile(
         mode="wb",
         suffix=".xlsx",

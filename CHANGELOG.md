@@ -19,10 +19,24 @@
   | `event.get("description")` | `event.description` |
 
   Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json")` on any of the objects returns a dictionary with the old names.
+- **Methods that change an event are now on the event itself:**
+
+  | Version 1 | Version 2 |
+  |---|---|
+  | `s.update_event(uid, {"heading": "New"})` | `event.update(heading="New")` |
+  | `s.invite_to_event(uid, member_ids)` | `event.invite(member_uids)` |
+  | `s.change_response(uid, member_id, {"accepted": "true"})` | `event.change_response(member_uid, accepted=True)` |
+  | `s.get_event_attendance_xlsx(uid)` | `event.get_attendance_xlsx()` |
+  | `s.get_lineups(uid)` | `match.get_lineups()` |
+
+  Get the event first, with `event = await s.get_event(uid)`.
+- **`None` clears a field in `event.update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
 - `send_message()` raises `ValueError` if the recipient has no Spond account. Before, it raised `KeyError`.
 
 ### New
 
+- **`event.save()`:** change several fields on an event, and save them in one request. Only the changes are sent, so it doesn't undo changes made by others.
+- **`event.cancel()`:** cancel an event, with or without telling the members.
 - **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
 - **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
 

@@ -9,7 +9,7 @@ import pytest
 
 from spond.club import Transaction
 from spond.comment import Comment
-from spond.event import Event, Match, event_from_api
+from spond.event import Event, Match
 from spond.group import Group
 from spond.lineup import Lineup
 from spond.person import Member
@@ -28,9 +28,8 @@ EVENT: JSONDict = {
 
 
 def test_event__attributes() -> None:
-    event = event_from_api(EVENT)
+    event = Event.model_validate(EVENT)
 
-    assert type(event) is Event
     assert event.uid == "E1"
     assert event.start_time == datetime(2027, 1, 20, 18, 0, tzinfo=UTC)
     assert event.end_time is None
@@ -44,13 +43,13 @@ def test_event__attributes() -> None:
 
 def test_event__can_be_turned_back_into_a_dictionary() -> None:
     """Also for fields the library doesn't know."""
-    dumped = event_from_api(EVENT).model_dump(mode="json", exclude_unset=True)
+    dumped = Event.model_validate(EVENT).model_dump(mode="json", exclude_unset=True)
 
     assert dumped == EVENT
 
 
 def test_match() -> None:
-    match = event_from_api(
+    match = Match.model_validate(
         {
             "id": "E1",
             "matchEvent": True,
@@ -58,17 +57,16 @@ def test_match() -> None:
         }
     )
 
-    assert isinstance(match, Match)
     assert match.match_info.opponent_name == "Rivals"
     assert match.match_info.team_score == 3
     assert match.match_info.opponent_score is None
 
 
 def test_equal_when_the_contents_are_equal() -> None:
-    event = event_from_api(EVENT)
-    renamed = event_from_api({**EVENT, "heading": "Match"})
+    event = Event.model_validate(EVENT)
+    renamed = Event.model_validate({**EVENT, "heading": "Match"})
 
-    assert event == event_from_api(EVENT)
+    assert event == Event.model_validate(EVENT)
     assert event != renamed
     assert event.uid == renamed.uid
 

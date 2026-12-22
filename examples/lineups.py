@@ -59,7 +59,7 @@ async def main() -> None:
         formations = {f.uid: f.name for f in await s.get_formations()}
         for event in await s.get_events(max_events=100):
             if isinstance(event, Match):
-                for lineup in await s.get_lineups(event.uid):
+                for lineup in await event.get_lineups():
                     print_lineup(event, lineup, formations)
 
 

@@ -25,7 +25,7 @@ from spond.club import SpondClub, Transaction
 from spond.comment import Comment
 from spond.event import Event
 from spond.group import Group
-from spond.lineup import Formation, Lineup
+from spond.lineup import Formation
 from spond.post import Post
 from spond.profile import Profile
 from spond.spond import Spond
@@ -183,208 +183,6 @@ class TestEventMethods:
             mock_get.call_args.kwargs["headers"]["Authorization"]
             == f"Bearer {mock_token}"
         )
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    @patch("aiohttp.ClientSession.get")
-    async def test_update_event__returns_api_response(
-        self, mock_get: MagicMock, mock_post: MagicMock, mock_token: str
-    ) -> None:
-        """`update_event()` should return the POST response, not the cached
-        events list (regression test for #239)."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        # `update_event()` must not return this.
-        s.events = [Event.model_validate({"id": "ID1", "heading": "Old"})]
-
-        # `update_event()` reads the current event before POSTing the update,
-        # and that read is an HTTP GET against the singular endpoint.
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"id": "ID1", "heading": "Old"}
-        )
-
-        api_response = {
-            "id": "ID1",
-            "heading": "New",
-            "updated": 1778763600000,
-        }
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=api_response
-        )
-
-        result = await s.update_event(uid="ID1", updates={"heading": "New"})
-        await s.clientsession.close()
-
-        assert result == Event.model_validate(api_response)
-        # The cached events list should NOT be what we returned.
-        assert result is not s.events
-
-    @staticmethod
-    async def _update_event_payload(
-        event: JSONDict, updates: JSONDict, mock_get: MagicMock, mock_post: MagicMock
-    ) -> JSONDict:
-        """Run `update_event()` on `event` and return the payload it sends."""
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=event
-        )
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=event
-        )
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = MOCK_TOKEN
-        await s.update_event(event["id"], updates)
-        await s.clientsession.close()
-        return mock_post.call_args.kwargs["json"]
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    @patch("aiohttp.ClientSession.get")
-    async def test_update_event__ordinary_event_has_no_match_info(
-        self, mock_get: MagicMock, mock_post: MagicMock
-    ) -> None:
-        event = {"id": "ID1", "heading": "Training", "matchEvent": False}
-
-        payload = await self._update_event_payload(
-            event, {"description": "New"}, mock_get, mock_post
-        )
-
-        assert payload["matchEvent"] is False
-        assert payload["matchInfo"] is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("updates", "expected_opponent"),
-        [
-            ({"description": "New"}, "Them"),
-            (
-                {"matchInfo": {"teamName": "Us", "opponentName": "Others"}},
-                "Others",
-            ),
-        ],
-    )
-    @patch("aiohttp.ClientSession.post")
-    @patch("aiohttp.ClientSession.get")
-    async def test_update_event__match_info_is_kept_or_updated(
-        self,
-        mock_get: MagicMock,
-        mock_post: MagicMock,
-        updates: JSONDict,
-        expected_opponent: str,
-    ) -> None:
-        event = {
-            "id": "ID1",
-            "matchEvent": True,
-            "matchInfo": {"teamName": "Us", "opponentName": "Them"},
-        }
-
-        payload = await self._update_event_payload(event, updates, mock_get, mock_post)
-
-        assert payload["matchEvent"] is True
-        assert payload["matchInfo"]["opponentName"] == expected_opponent
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("key", "current", "new"),
-        [
-            ("description", "Old", ""),
-            ("commentsDisabled", True, False),
-            ("maxAccepted", 10, 0),
-            ("attachments", [{"id": "A1"}], []),
-        ],
-    )
-    @patch("aiohttp.ClientSession.post")
-    @patch("aiohttp.ClientSession.get")
-    async def test_update_event__can_clear_a_field(
-        self,
-        mock_get: MagicMock,
-        mock_post: MagicMock,
-        key: str,
-        current: object,
-        new: object,
-    ) -> None:
-        event = {"id": "ID1", "heading": "Training", key: current}
-
-        payload = await self._update_event_payload(
-            event, {key: new}, mock_get, mock_post
-        )
-
-        assert payload[key] == new
-        assert payload["heading"] == "Training"
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    @patch("aiohttp.ClientSession.get")
-    async def test_update_event__none_keeps_the_current_value(
-        self, mock_get: MagicMock, mock_post: MagicMock
-    ) -> None:
-        event = {"id": "ID1", "heading": "Training", "description": "Old"}
-
-        payload = await self._update_event_payload(
-            event, {"heading": "New", "description": None}, mock_get, mock_post
-        )
-
-        assert payload["heading"] == "New"
-        assert payload["description"] == "Old"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("updates", "message"),
-        [
-            ({"descripton": "Typo"}, "descripton"),
-            ({"recipients": {"groupMembers": ["M1"]}}, "invite_to_event"),
-        ],
-    )
-    @patch("aiohttp.ClientSession.post")
-    async def test_update_event__unsupported_key_raises(
-        self, mock_post: MagicMock, updates: JSONDict, message: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = MOCK_TOKEN
-
-        with pytest.raises(ValueError, match=message):
-            await s.update_event("ID1", updates)
-        await s.clientsession.close()
-
-        mock_post.assert_not_called()
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.put")
-    async def test_change_response(
-        self, mock_put: MagicMock, mock_payload: JSONDict, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_response_data = {
-            "acceptedIds": ["PID1", "PID2"],
-            "declinedIds": ["PID3"],
-            "unansweredIds": [],
-            "waitinglistIds": [],
-            "unconfirmedIds": [],
-            "declineMessages": {"PID3": "sick cannot make it"},
-        }
-        mock_put.return_value.__aenter__.return_value.status = 200
-        mock_put.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=mock_response_data
-        )
-
-        response = await s.change_response(uid="ID1", user="PID3", payload=mock_payload)
-        await s.clientsession.close()
-
-        mock_url = "https://api.spond.com/core/v1/sponds/ID1/responses/PID3"
-        mock_put.assert_called_once_with(
-            mock_url,
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-            json=mock_payload,
-        )
-        assert response == mock_response_data
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -632,50 +430,6 @@ class TestSendMessage:
         await s.clientsession.close()
 
 
-class TestExportMethod:
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_export(self, mock_get: MagicMock, mock_token: str) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_binary = b"\x68\x65\x6c\x6c\x6f\x77\x6f\x72\x6c\x64"  # helloworld
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.read = AsyncMock(
-            return_value=mock_binary
-        )
-
-        data = await s.get_event_attendance_xlsx(uid="ID1")
-        await s.clientsession.close()
-
-        mock_url = "https://api.spond.com/core/v1/sponds/ID1/export"
-        mock_get.assert_called_once_with(
-            mock_url,
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-        )
-        assert data == mock_binary
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_export__api_error_raises(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        mock_get.return_value.__aenter__.return_value.ok = False
-        mock_get.return_value.__aenter__.return_value.status = 403
-        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
-            return_value="Forbidden"
-        )
-
-        with pytest.raises(SpondAPIError, match="403"):
-            await s.get_event_attendance_xlsx(uid="ID1")
-        await s.clientsession.close()
-
-
 class TestExportMembersMethod:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -725,32 +479,6 @@ class TestExportMembersMethod:
 
 
 class TestLineupMethods:
-    MOCK_LINEUPS: list[JSONDict] = [
-        {
-            "id": "LID1",
-            "spondId": "ID1",
-            "name": "Starting line-up",
-            "activityType": "football",
-            "visibility": "HOSTS_AND_ADMINS_ONLY",
-            "formationId": "FID1",
-            "players": [
-                {
-                    "playerName": "Player One",
-                    "membershipId": "MID1",
-                    "x": 0.5,
-                    "y": 0.9,
-                },
-                {
-                    "playerName": "Player Two",
-                    "membershipId": "MID2",
-                    "x": 0.2,
-                    "y": 0.72,
-                },
-            ],
-            "substitutes": [{"playerName": "Player Three", "membershipId": "MID3"}],
-        },
-    ]
-
     MOCK_FORMATIONS: list[JSONDict] = [
         {
             "id": "FID1",
@@ -762,50 +490,6 @@ class TestLineupMethods:
             ],
         },
     ]
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__happy_path(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        """Test that get_lineups returns the event's line-ups."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=self.MOCK_LINEUPS
-        )
-
-        lineups = await s.get_lineups(uid="ID1")
-        await s.clientsession.close()
-
-        mock_url = "https://api.spond.com/core/v1/sponds/ID1/lineups"
-        mock_get.assert_called_once_with(
-            mock_url,
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-        )
-        assert lineups == [Lineup.model_validate(x) for x in self.MOCK_LINEUPS]
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__no_lineup_set(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        """Test that an event with no line-up returns an empty list."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
-
-        lineups = await s.get_lineups(uid="ID1")
-        await s.clientsession.close()
-
-        assert lineups == []
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -834,24 +518,6 @@ class TestLineupMethods:
         )
         assert formations == [Formation.model_validate(x) for x in self.MOCK_FORMATIONS]
         assert s.formations == formations
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__api_error_raises(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_get.return_value.__aenter__.return_value.ok = False
-        mock_get.return_value.__aenter__.return_value.status = 403
-        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
-            return_value="Forbidden"
-        )
-
-        with pytest.raises(SpondAPIError, match="403"):
-            await s.get_lineups(uid="ID1")
-        await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -1298,15 +964,12 @@ class TestFailedRequests:
             ("get_event", ["ID1"]),
             ("get_posts", []),
             ("get_messages", []),
-            ("get_lineups", ["ID1"]),
             ("get_formations", []),
-            ("get_event_attendance_xlsx", ["ID1"]),
             ("get_members_xlsx", ["GID1"]),
             ("send_message", ["Hi", None, None, "CHAT1"]),
             ("create_post", ["GID1", "Title", "Body"]),
             ("create_poll", ["GID1", "Q?", ["A"], datetime(2027, 1, 20, tzinfo=UTC)]),
             ("create_post_comment", ["POST1", "Hi"]),
-            ("change_response", ["ID1", "M1", {"accepted": "true"}]),
             ("update_member", ["GID1", {"id": "M1"}]),
         ],
     )
@@ -1359,20 +1022,6 @@ class TestFailedRequests:
         request.assert_called_once()
         assert request.call_args.args == (f"https://chat.example.invalid{path}",)
         assert request.call_args.kwargs["headers"] == {"auth": "MOCK_CHAT_AUTH"}
-
-    @pytest.mark.asyncio
-    async def test_update_event(
-        self, monkeypatch: pytest.MonkeyPatch, mock_token: str
-    ) -> None:
-        self._fail_all_requests(monkeypatch)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        event = AsyncMock(return_value={"id": "ID1"})
-        monkeypatch.setattr(s, "_fetch_event_by_uid", event)
-
-        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
-            await s.update_event("ID1", {"description": "New"})
-        await s.clientsession.close()
 
     @pytest.mark.asyncio
     async def test_club_transactions(
@@ -1436,133 +1085,6 @@ class TestClubTransactions:
         result = await club.get_transactions("CLUB1", skip=10, max_items=20)
 
         assert result == self.EXPECTED[10:35]
-
-
-class TestInviteToEvent:
-    @pytest.fixture
-    def mock_event(self) -> JSONDict:
-        """An event in a group of four, where M1 and M2 are already invited."""
-        return {
-            "id": "EVENT1",
-            "recipients": {
-                "group": {
-                    "id": "GID1",
-                    "members": [{"id": "M1"}, {"id": "M2"}, {"id": "M3"}, {"id": "M4"}],
-                    "subGroups": [{"id": "SUB1", "name": "Subgroup"}],
-                },
-                "profiles": [{"id": "PROFILE9"}],
-            },
-            "responses": {
-                "acceptedIds": ["M1"],
-                "declinedIds": [],
-                "unansweredIds": ["M2", "PROFILE9"],
-                "waitinglistIds": [],
-                "unconfirmedIds": [],
-                "declineMessages": {},
-            },
-        }
-
-    @pytest_asyncio.fixture
-    async def client(
-        self,
-        mock_event: JSONDict,
-        mock_token: str,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> Spond:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        monkeypatch.setattr(
-            s, "_fetch_event_by_uid", AsyncMock(return_value=mock_event)
-        )
-        return s
-
-    @staticmethod
-    def _mock_ok(mock_post: MagicMock) -> None:
-        mock_post.return_value.__aenter__.return_value.ok = True
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"id": "EVENT1"}
-        )
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_invite_to_event__keeps_current_invitees(
-        self, mock_post: MagicMock, client: Spond, mock_token: str
-    ) -> None:
-        self._mock_ok(mock_post)
-
-        result = await client.invite_to_event("EVENT1", member_ids=["M2", "M3"])
-        await client.clientsession.close()
-
-        mock_post.assert_called_once_with(
-            "https://api.spond.com/core/v1/sponds/EVENT1/recipients",
-            json={
-                "profiles": [{"id": "PROFILE9"}],
-                "group": {"id": "GID1", "subGroups": [{"id": "SUB1"}]},
-                "groupMembers": ["M1", "M2", "M3"],
-            },
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-        )
-        assert result == Event(id="EVENT1")
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_invite_to_event__invite_all(
-        self, mock_post: MagicMock, client: Spond
-    ) -> None:
-        self._mock_ok(mock_post)
-
-        await client.invite_to_event("EVENT1", invite_all=True)
-        await client.clientsession.close()
-
-        payload = mock_post.call_args.kwargs["json"]
-        assert payload["groupMembers"] == ["M1", "M2", "M3", "M4"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("member_ids", "invite_all"), [(None, False), (["M3"], True)]
-    )
-    @patch("aiohttp.ClientSession.post")
-    async def test_invite_to_event__requires_exactly_one_choice(
-        self,
-        mock_post: MagicMock,
-        client: Spond,
-        member_ids: list[str] | None,
-        invite_all: bool,
-    ) -> None:
-        with pytest.raises(ValueError, match="either"):
-            await client.invite_to_event("EVENT1", member_ids, invite_all)
-        await client.clientsession.close()
-
-        mock_post.assert_not_called()
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_invite_to_event__unknown_member_raises(
-        self, mock_post: MagicMock, client: Spond
-    ) -> None:
-        with pytest.raises(ValueError, match="UNKNOWN"):
-            await client.invite_to_event("EVENT1", member_ids=["M3", "UNKNOWN"])
-        await client.clientsession.close()
-
-        mock_post.assert_not_called()
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_invite_to_event__api_error_raises(
-        self, mock_post: MagicMock, client: Spond
-    ) -> None:
-        mock_post.return_value.__aenter__.return_value.ok = False
-        mock_post.return_value.__aenter__.return_value.status = 403
-        mock_post.return_value.__aenter__.return_value.text = AsyncMock(
-            return_value="Forbidden"
-        )
-
-        with pytest.raises(SpondAPIError, match="403"):
-            await client.invite_to_event("EVENT1", member_ids=["M3"])
-        await client.clientsession.close()
 
 
 class TestLogin:

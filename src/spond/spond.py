@@ -18,13 +18,12 @@ from . import (
     JSONDict,
     PersonNotFoundError,
 )
-from ._event_template import _EVENT_TEMPLATE
 from .base import _SpondBase
 from .chat import Chat
 from .comment import Comment
 from .event import Event, event_from_api
 from .group import Group
-from .lineup import Formation, Lineup
+from .lineup import Formation
 from .person import Guardian, Member
 from .post import Post
 from .profile import Profile
@@ -81,7 +80,6 @@ class Spond(_SpondBase):
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
     _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
-    _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
 
     def __init__(
         self,
@@ -767,7 +765,7 @@ class Spond(_SpondBase):
             params["includeHidden"] = "true"
 
         async with self._request("get", url, params=params) as r:
-            self.events = [event_from_api(event) for event in await r.json()]
+            self.events = [event_from_api(event, self) for event in await r.json()]
         return self.events
 
     @_SpondBase.require_authentication
@@ -796,7 +794,7 @@ class Spond(_SpondBase):
         SpondAPIError
             If the API returns any other error.
         """
-        return event_from_api(await self._fetch_event_by_uid(uid))
+        return event_from_api(await self._fetch_event_by_uid(uid), self)
 
     @_SpondBase.require_authentication
     async def create_event(
@@ -902,7 +900,7 @@ class Spond(_SpondBase):
             data["endTimestamp"] = self._to_api_timestamp(end)
 
         created = await self._post_authenticated(f"{self.api_url}sponds", data)
-        return event_from_api(created)
+        return event_from_api(created, self)
 
     @staticmethod
     def _to_api_timestamp(value: datetime) -> str:
@@ -912,216 +910,11 @@ class Spond(_SpondBase):
         return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
     @_SpondBase.require_authentication
-    async def invite_to_event(
-        self,
-        uid: str,
-        member_ids: list[str] | None = None,
-        invite_all: bool = False,
-    ) -> Event:
-        """Invite group members to an existing event.
-
-        Invitations are sent immediately. Members who are already invited stay
-        invited. Use either `member_ids` or `invite_all`.
-
-        Spond accepts members who can't respond to events (`respondent` is
-        False in the group's member list), but does not invite them. Check
-        `responses` in the returned event to see who is invited.
-
-        Parameters
-        ----------
-        uid : str
-            UID of the event.
-        member_ids : list[str], optional
-            Member ids to invite (the `uid` of a `Member`).
-        invite_all : bool, optional
-            Invite every member of the event's group. Defaults to False.
-
-        Returns
-        -------
-        Event
-            The updated event.
-
-        Raises
-        ------
-        ValueError
-            Raised when neither or both of `member_ids` and `invite_all` are
-            given, or when a member is not in the event's group.
-        SpondAPIError
-            Raised when the request to the API fails.
-        EventNotFoundError
-            Raised when no event with the given id is found.
-        """
-        if invite_all == (member_ids is not None):
-            raise ValueError("Use either `member_ids` or `invite_all`.")
-
-        event = await self._fetch_event_by_uid(uid)
-        recipients = event["recipients"]
-        group = recipients["group"]
-        group_member_ids = [member["id"] for member in group["members"]]
-
-        new_ids = group_member_ids if member_ids is None else member_ids
-
-        unknown_ids = [id_ for id_ in new_ids if id_ not in group_member_ids]
-        if unknown_ids:
-            raise ValueError(f"Not members of the event's group: {unknown_ids}")
-
-        # The web client sends the full list of invitees, not only the new ones.
-        invited_ids = self._invited_ids(event)
-        data: JSONDict = {
-            "profiles": recipients.get("profiles", []),
-            "group": {
-                "id": group["id"],
-                "subGroups": [{"id": sub["id"]} for sub in group.get("subGroups", [])],
-            },
-            "groupMembers": [
-                id_ for id_ in group_member_ids if id_ in invited_ids or id_ in new_ids
-            ],
-        }
-        updated = await self._post_authenticated(
-            f"{self.api_url}sponds/{uid}/recipients", data
-        )
-        return event_from_api(updated)
-
-    @staticmethod
-    def _invited_ids(event: JSONDict) -> set[str]:
-        """Return the ids of everyone invited to `event`, whatever they answered."""
-        responses = event["responses"]
-        return {
-            *responses["acceptedIds"],
-            *responses["declinedIds"],
-            *responses["unansweredIds"],
-            *responses["waitinglistIds"],
-            *responses["unconfirmedIds"],
-        }
-
-    @_SpondBase.require_authentication
-    async def update_event(self, uid: str, updates: JSONDict) -> Event:
-        """Update an existing event by merging changes into the current state.
-
-        The implementation fetches the event, copies the
-        fields present in `_EVENT_TEMPLATE` from the existing event as the
-        base, then overlays any keys provided in `updates`. The merged event
-        is POSTed back to `sponds/{uid}`.
-
-        Parameters
-        ----------
-        uid : str
-            UID of the event to update.
-        updates : JSONDict
-            Mapping of Spond's own field names to new values. Fields that are left out, or set
-            to `None`, keep their current value. Use an empty value such as
-            `""` or `[]` to clear a field. Example:
-
-            ```python
-            await s.update_event(uid, {"description": "New description"})
-            ```
-
-        Returns
-        -------
-        Event
-            The updated event.
-
-        Raises
-        ------
-        ValueError
-            Raised when `updates` has a key that can't be updated. Use
-            `invite_to_event()` to add recipients.
-        SpondAPIError
-            Raised when the request to the API fails.
-        EventNotFoundError
-            Raised when no event with the given id is found.
-        """
-        if "recipients" in updates:
-            raise ValueError("Use `invite_to_event()` to add recipients.")
-        unknown_keys = sorted(set(updates) - set(self._EVENT_TEMPLATE))
-        if unknown_keys:
-            raise ValueError(f"These keys can't be updated: {unknown_keys}")
-
-        event = await self._fetch_event_by_uid(uid)
-        url = f"{self.api_url}sponds/{uid}"
-
-        base_event = self._EVENT_TEMPLATE.copy()
-        for key in base_event:
-            if updates.get(key) is not None:
-                base_event[key] = updates[key]
-            elif event.get(key) is not None:
-                base_event[key] = event[key]
-
-        async with self._request("post", url, json=base_event) as r:
-            return event_from_api(await r.json())
-
-    @_SpondBase.require_authentication
-    async def get_event_attendance_xlsx(self, uid: str) -> bytes:
-        """Download the attendance report for an event as XLSX bytes.
-
-        Thin wrapper around Spond's own "Export attendance history" feature
-        in the web UI. The columns and format are determined by Spond, not by
-        this library — for example, the export does not include member ids.
-        For a customisable CSV alternative built from `get_event()` data,
-        see `examples/attendance.py`.
-
-        Parameters
-        ----------
-        uid : str
-            UID of the event whose attendance report to fetch.
-
-        Returns
-        -------
-        bytes
-            Raw XLSX file contents. Typically written directly to disk:
-
-            ```python
-            import pathlib
-
-            data = await s.get_event_attendance_xlsx(uid)
-            pathlib.Path(f"{uid}.xlsx").write_bytes(data)
-            ```
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-        url = f"{self.api_url}sponds/{uid}/export"
-        async with self._request("get", url) as r:
-            return await r.read()
-
-    @_SpondBase.require_authentication
-    async def get_lineups(self, uid: str) -> list[Lineup]:
-        """Retrieve the line-ups set for a match event.
-
-        Line-ups are created in the Spond mobile app. The web client does not
-        render them, but the data is returned by the same consumer API and
-        needs no special headers or client identification.
-
-        Each line-up carries `visibility: "HOSTS_AND_ADMINS_ONLY"`, indicating
-        that line-ups are readable only by an event's hosts and admins.
-
-        Parameters
-        ----------
-        uid : str
-            UID of the event whose line-ups to fetch.
-
-        Returns
-        -------
-        list[Lineup]
-            The line-ups. An event can have several. Empty if there are none.
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-        url = f"{self.api_url}sponds/{uid}/lineups"
-        async with self._request("get", url) as r:
-            return [Lineup.model_validate(lineup) for lineup in await r.json()]
-
-    @_SpondBase.require_authentication
     async def get_formations(self) -> list[Formation]:
         """Retrieve Spond's catalogue of formation templates.
 
         A static reference list, identical for all groups, used to resolve the
-        `formation_uid` from `get_lineups()` to a readable formation name. The
+        `formation_uid` from `Match.get_lineups()` to a readable formation name. The
         full response is cached on `self.formations`.
 
         Returns
@@ -1138,44 +931,6 @@ class Spond(_SpondBase):
         async with self._request("get", url) as r:
             self.formations = [Formation.model_validate(f) for f in await r.json()]
         return self.formations
-
-    @_SpondBase.require_authentication
-    async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
-        """Update a single member's response (accept/decline) for an event.
-
-        Useful for managing attendance on someone else's behalf (e.g. a coach
-        accepting on behalf of a player who can't reach the app). The caller
-        must have permission on the event.
-
-        Parameters
-        ----------
-        uid : str
-            UID of the event.
-        user : str
-            UID of the member whose response to change. Note: this is the
-            *member's* `uid`, not the
-            authenticated user's id.
-        payload : JSONDict
-            The response body. Common shapes:
-
-            - `{"accepted": "true"}` — accept the invitation
-            - `{"accepted": "false"}` — decline (Spond may also accept a
-              `"declineMessage"` field with a reason)
-
-        Returns
-        -------
-        JSONDict
-            The event's `responses` object with the updated id lists
-            (`acceptedIds`, `declinedIds`, `unansweredIds`, etc.).
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-        url = f"{self.api_url}sponds/{uid}/responses/{user}"
-        async with self._request("put", url, json=payload) as r:
-            return await r.json()
 
     async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
         """Fetch a single event from the singular endpoint.

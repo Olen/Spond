@@ -45,6 +45,25 @@ class SpondAPIError(SpondError, ValueError):
         return message
 
 
+class ChangesNotSavedError(SpondError):
+    """Raised by `save()` when Spond ignored some of the changes.
+
+    The other changes are saved.
+
+    Attributes
+    ----------
+    fields : list[str]
+        Names of the fields that were not changed.
+    """
+
+    def __init__(self, fields: list[str]) -> None:
+        self.fields = fields
+        super().__init__(fields)
+
+    def __str__(self) -> str:
+        return f"Spond ignored the changes to: {', '.join(self.fields)}"
+
+
 class SpondNotFoundError(SpondError, KeyError):
     """Base class for the errors raised when a lookup finds nothing."""
 
