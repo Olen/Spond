@@ -161,6 +161,13 @@ one flat paragraph.
 
 ## Contributing
 
+### Branches and releases
+
+- `main` has the current version. Most PRs should go there.
+- Branches named after a major version, such as `v2`, are for versions that are developed or maintained next to `main`.
+
+A new version is released when `version` in `pyproject.toml` is changed on one of these branches. Versions such as `1.3.0b1` are published as pre-releases, which `pip` only installs when asked to: `pip install --pre spond`.
+
 ### Keeping a PR up to date with `main`
 
 Add the `updateme` label to a PR targeting `main` and a GitHub Actions workflow will automatically merge `main` into the PR branch every time `main` advances. This is opt-in: PRs without the label are left alone.
