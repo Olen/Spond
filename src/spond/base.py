@@ -10,8 +10,8 @@ Not intended to be instantiated directly — use a subclass.
 
 import functools
 from abc import ABC
-from collections.abc import Callable
-from typing import ClassVar
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, ClassVar, Concatenate, ParamSpec, TypeVar
 
 import aiohttp
 
@@ -22,6 +22,10 @@ from spond import AuthenticationError, JSONDict
 # challenge tokens and `phoneNumber`) is dropped to avoid leaking
 # sensitive data into application logs.
 _SAFE_LOGIN_ERROR_FIELDS = ("error", "errorKey", "errorCode", "message")
+
+P = ParamSpec("P")
+ResultT = TypeVar("ResultT")
+ClientT = TypeVar("ClientT", bound="_SpondBase")
 
 
 class _SpondBase(ABC):
@@ -65,13 +69,15 @@ class _SpondBase(ABC):
         }
 
     @staticmethod
-    def require_authentication(func: Callable) -> Callable:
+    def require_authentication(
+        func: Callable[Concatenate[ClientT, P], Awaitable[ResultT]],
+    ) -> Callable[Concatenate[ClientT, P], Coroutine[Any, Any, ResultT]]:
         """Decorator that calls `self.login()` before invoking `func` if the
         client is not yet authenticated. On `AuthenticationError`, closes the
         underlying aiohttp session before re-raising."""
 
         @functools.wraps(func)
-        async def wrapper(self: _SpondBase, *args, **kwargs) -> Callable:
+        async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
                 try:
                     await self.login()
