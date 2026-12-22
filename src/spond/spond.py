@@ -20,6 +20,14 @@ from . import (
 )
 from ._event_template import _EVENT_TEMPLATE
 from .base import _SpondBase
+from .chat import Chat
+from .comment import Comment
+from .event import Event, event_from_api
+from .group import Group
+from .lineup import Formation, Lineup
+from .person import Guardian, Member
+from .post import Post
+from .profile import Profile
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -65,7 +73,7 @@ class Spond(_SpondBase):
         ) as s:
             groups = await s.get_groups()
             for g in groups:
-                print(g["name"])
+                print(g.name)
 
     asyncio.run(main())
     ```
@@ -74,8 +82,6 @@ class Spond(_SpondBase):
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
     _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
     _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
-    _EVENT: ClassVar = "event"
-    _GROUP: ClassVar = "group"
 
     def __init__(
         self,
@@ -122,12 +128,12 @@ class Spond(_SpondBase):
         )
         self._chat_url: str | None = None
         self._auth: str | None = None
-        self.groups: list[JSONDict] | None = None
-        self.events: list[JSONDict] | None = None
-        self.posts: list[JSONDict] | None = None
-        self.messages: list[JSONDict] | None = None
-        self.profile: JSONDict | None = None
-        self.formations: list[JSONDict] | None = None
+        self.groups: list[Group] | None = None
+        self.events: list[Event] | None = None
+        self.posts: list[Post] | None = None
+        self.messages: list[Chat] | None = None
+        self.profile: Profile | None = None
+        self.formations: list[Formation] | None = None
 
     async def _login_chat(self) -> None:
         """Perform the secondary handshake with Spond's chat server.
@@ -146,17 +152,15 @@ class Spond(_SpondBase):
         self._auth = result["auth"]
 
     @_SpondBase.require_authentication
-    async def get_profile(self) -> JSONDict:
+    async def get_profile(self) -> Profile:
         """Retrieve the authenticated user's profile.
 
-        The profile dict includes at least the user's `id`, `firstName`, and
-        `lastName`, plus contact details and account preferences. The full
-        response is cached on `self.profile`.
+        The result is cached on `self.profile`.
 
         Returns
         -------
-        JSONDict
-            The profile object as returned by the Spond API.
+        Profile
+            The user's account.
 
         Raises
         ------
@@ -165,24 +169,21 @@ class Spond(_SpondBase):
         """
         url = f"{self._API_BASE_URL}profile"
         async with self._request("get", url) as r:
-            self.profile = await r.json()
-            return self.profile
+            self.profile = Profile.model_validate(await r.json())
+        return self.profile
 
     @_SpondBase.require_authentication
-    async def get_groups(self) -> list[JSONDict]:
+    async def get_groups(self) -> list[Group]:
         """Retrieve every group the authenticated user is a member of.
 
-        Each group dict includes a `members` list, with each member dict
-        containing `id`, `firstName`, `lastName`, and (for child profiles
-        managed by another account) a nested `guardians` list of the same
-        shape. The full response is cached on `self.groups` and reused by
-        `get_group(uid)` and `get_person(user)`.
+        Each group has its `members`, and each member their `guardians`. The
+        result is cached on `self.groups` and reused by `get_group(uid)` and
+        `get_person(user)`.
 
         Returns
         -------
-        list[JSONDict]
-            A list of groups, each represented as a dictionary. Empty if the
-            account has no groups.
+        list[Group]
+            The groups. Empty if the account has no groups.
 
         Raises
         ------
@@ -191,10 +192,11 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}groups/"
         async with self._request("get", url) as r:
-            self.groups = await r.json()
-            return self.groups
+            self.groups = [Group.model_validate(group) for group in await r.json()]
+        return self.groups
 
-    async def get_group(self, uid: str) -> JSONDict:
+    @_SpondBase.require_authentication
+    async def get_group(self, uid: str) -> Group:
         """Look up a single group by its unique id.
 
         Searches the cached `self.groups` (populated by `get_groups()` on
@@ -207,19 +209,22 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
-            The group's details, with the same shape as elements returned by
-            `get_groups()`.
+        Group
+            The group.
 
         Raises
         ------
         GroupNotFoundError
             If no group with the given id is found (or the user has no groups).
         """
-        return await self._get_entity(self._GROUP, uid)
+        groups = self.groups or await self.get_groups()
+        for group in groups:
+            if group.uid == uid:
+                return group
+        raise GroupNotFoundError(f"No group with id='{uid}'.")
 
     @_SpondBase.require_authentication
-    async def get_person(self, user: str) -> JSONDict:
+    async def get_person(self, user: str) -> Member | Guardian:
         """Look up a member or guardian by any of several identifiers.
 
         Searches every member of every cached group (and each member's
@@ -231,17 +236,16 @@ class Spond(_SpondBase):
         user : str
             Identifier to match against. Accepted forms:
 
-            - the member's `id`
-            - the member's email (exact match)
+            - the person's `uid`
+            - the person's email (exact match)
             - first and last name joined by a single space
               (e.g. `"Ola Thoresen"`)
-            - the member's `profile.id` (different from `id` for child profiles)
+            - the `uid` of the person's account, in `profile`
 
         Returns
         -------
-        JSONDict
-            The first matching member or guardian dict. Shape matches the
-            entries in a group's `members` list from `get_groups()`.
+        Member or Guardian
+            The first match.
 
         Raises
         ------
@@ -250,18 +254,17 @@ class Spond(_SpondBase):
         """
         groups = self.groups or await self.get_groups()
         for group in groups:
-            for member in group["members"]:
+            for member in group.members:
                 if self._match_person(member, user):
                     return member
-                if "guardians" in member:
-                    for guardian in member["guardians"]:
-                        if self._match_person(guardian, user):
-                            return guardian
+                for guardian in member.guardians:
+                    if self._match_person(guardian, user):
+                        return guardian
         errmsg = f"No person matched with identifier '{user}'."
         raise PersonNotFoundError(errmsg)
 
     @staticmethod
-    def _match_person(person: JSONDict, match_str: str) -> bool:
+    def _match_person(person: Member | Guardian, match_str: str) -> bool:
         """Return True if `match_str` matches any of the person's identifiers.
 
         Used internally by `get_person` to scan group members and guardians.
@@ -269,8 +272,8 @@ class Spond(_SpondBase):
 
         Parameters
         ----------
-        person : JSONDict
-            A member or guardian dict from a group's `members` list.
+        person : Member or Guardian
+            A member of a group, or one of the member's guardians.
         match_str : str
             The identifier to test against.
 
@@ -279,12 +282,12 @@ class Spond(_SpondBase):
         bool
             True on first matching identifier; False otherwise.
         """
-        return (
-            person["id"] == match_str
-            or ("email" in person and person["email"]) == match_str
-            or person["firstName"] + " " + person["lastName"] == match_str
-            or ("profile" in person and person["profile"]["id"] == match_str)
-        )
+        if not match_str:
+            return False
+        identifiers = [person.uid, person.email, person.full_name]
+        if person.profile is not None:
+            identifiers.append(person.profile.uid)
+        return match_str in identifiers
 
     @_SpondBase.require_authentication
     async def get_posts(
@@ -294,7 +297,7 @@ class Spond(_SpondBase):
         include_comments: bool = True,
         max_timestamp: datetime | None = None,
         prev_id: str | None = None,
-    ) -> list[JSONDict]:
+    ) -> list[Post]:
         """
         Retrieve posts from group walls.
 
@@ -324,14 +327,13 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict]
-            A list of posts, each represented as a dictionary. Empty if no
-            posts are available.
+        list[Post]
+            The posts. Empty if there are none.
 
         Raises
         ------
         ValueError
-            Raised when `max_timestamp` is timezone-naive, when `prev_id` is
+            Raised when `max_timestamp` is timezone-naive, or when `prev_id` is
             given without `max_timestamp`.
         SpondAPIError
             Raised when the request to the API fails.
@@ -343,8 +345,8 @@ class Spond(_SpondBase):
         ```python
         last = posts[-1]
         older = await s.get_posts(
-            max_timestamp=datetime.fromisoformat(last["timestamp"]),
-            prev_id=last["id"],
+            max_timestamp=last.timestamp,
+            prev_id=last.uid,
         )
         ```
         """
@@ -367,8 +369,8 @@ class Spond(_SpondBase):
             params["prevId"] = prev_id
 
         async with self._request("get", url, params=params) as r:
-            self.posts = await r.json()
-            return self.posts
+            self.posts = [Post.model_validate(post) for post in await r.json()]
+        return self.posts
 
     @_SpondBase.require_authentication
     async def create_post(
@@ -377,7 +379,7 @@ class Spond(_SpondBase):
         title: str,
         body: str,
         comments_disabled: bool = False,
-    ) -> JSONDict:
+    ) -> Post:
         """Publish a new post on a group wall.
 
         The post is visible to all members of the group, and members are
@@ -396,7 +398,7 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
+        Post
             The created post as returned by the Spond API, including its new
             `id`.
 
@@ -416,7 +418,7 @@ class Spond(_SpondBase):
             "body": body,
             "media": [],
         }
-        return await self._post_authenticated(url, data)
+        return Post.model_validate(await self._post_authenticated(url, data))
 
     @_SpondBase.require_authentication
     async def create_poll(
@@ -429,7 +431,7 @@ class Spond(_SpondBase):
         multiple_choice: bool = False,
         hide_votes: bool = False,
         comments_disabled: bool = False,
-    ) -> JSONDict:
+    ) -> Post:
         """Publish a new poll on a group wall.
 
         The poll is visible to all members of the group, and members are
@@ -456,7 +458,7 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
+        Post
             The created post as returned by the Spond API, including its new
             `id`. The poll itself is in `poll`.
 
@@ -484,25 +486,25 @@ class Spond(_SpondBase):
                 "hideVotes": hide_votes,
             },
         }
-        return await self._post_authenticated(f"{self.api_url}posts", data)
+        created = await self._post_authenticated(f"{self.api_url}posts", data)
+        return Post.model_validate(created)
 
     @_SpondBase.require_authentication
-    async def create_post_comment(self, post_id: str, text: str) -> JSONDict:
+    async def create_post_comment(self, post_id: str, text: str) -> Comment:
         """Add a comment to a group wall post.
 
         Parameters
         ----------
         post_id : str
-            UID of the post to comment on, e.g. an `id` from `get_posts()` or
+            UID of the post to comment on, e.g. a `uid` from `get_posts()` or
             `create_post()`.
         text : str
             Comment text.
 
         Returns
         -------
-        JSONDict
-            The created comment as returned by the Spond API, with keys `id`,
-            `fromProfileId`, `timestamp`, `text` and `reactions`.
+        Comment
+            The created comment.
 
         Raises
         ------
@@ -511,7 +513,7 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}posts/{post_id}/comments"
         data: JSONDict = {"text": text, "notifications": {"mentions": []}}
-        return await self._post_authenticated(url, data)
+        return Comment.model_validate(await self._post_authenticated(url, data))
 
     async def _post_authenticated(self, url: str, data: JSONDict) -> JSONDict:
         """POST `data` as JSON to `url` and return the decoded response.
@@ -525,7 +527,7 @@ class Spond(_SpondBase):
             return await r.json()
 
     @_SpondBase.require_authentication
-    async def get_messages(self, max_chats: int = 100) -> list[JSONDict]:
+    async def get_messages(self, max_chats: int = 100) -> list[Chat]:
         """Retrieve recent chats (one-to-one and group conversations).
 
         "Chats" here refers to the in-app direct/group messaging feature, not
@@ -542,8 +544,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict]
-            A list of chat objects ordered by most recent activity. Empty if
+        list[Chat]
+            The chats, ordered by most recent activity. Empty if
             the account has no chats.
 
         Raises
@@ -560,7 +562,7 @@ class Spond(_SpondBase):
             headers={"auth": self._auth},  # type: ignore[dict-item]
             params={"max": str(max_chats)},
         ) as r:
-            self.messages = await r.json()
+            self.messages = [Chat.model_validate(chat) for chat in await r.json()]
         return self.messages
 
     @_SpondBase.require_authentication
@@ -638,7 +640,8 @@ class Spond(_SpondBase):
         ------
         ValueError
             Neither `chat_id` nor both of `user`/`group_uid` were supplied —
-            the call has no way to identify the target chat.
+            the call has no way to identify the target chat. Also raised if
+            the recipient has no Spond account.
         SpondAPIError
             Raised when the request to the API fails.
         PersonNotFoundError
@@ -658,12 +661,13 @@ class Spond(_SpondBase):
             )
 
         user_obj = await self.get_person(user)
-        user_uid = user_obj["profile"]["id"]
+        if user_obj.profile is None:
+            raise ValueError(f"{user_obj.full_name} has no Spond account.")
         url = f"{self._chat_url}/messages"
         data = {
             "text": text,
             "type": "TEXT",
-            "recipient": user_uid,
+            "recipient": user_obj.profile.uid,
             "groupId": group_uid,
         }
         async with self._request(
@@ -686,7 +690,7 @@ class Spond(_SpondBase):
         max_start: datetime | None = None,
         min_start: datetime | None = None,
         max_events: int = 100,
-    ) -> list[JSONDict]:
+    ) -> list[Event]:
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
@@ -763,10 +767,11 @@ class Spond(_SpondBase):
             params["includeHidden"] = "true"
 
         async with self._request("get", url, params=params) as r:
-            self.events = await r.json()
-            return self.events
+            self.events = [event_from_api(event) for event in await r.json()]
+        return self.events
 
-    async def get_event(self, uid: str) -> JSONDict:
+    @_SpondBase.require_authentication
+    async def get_event(self, uid: str) -> Event:
         """Look up a single event by its unique id.
 
         Fetches the event directly from the API, so any event the account can
@@ -781,9 +786,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
-            The event's details, with the same shape as elements returned by
-            `get_events()`.
+        Event
+            The event. Matches are a `Match`.
 
         Raises
         ------
@@ -792,7 +796,7 @@ class Spond(_SpondBase):
         SpondAPIError
             If the API returns any other error.
         """
-        return await self._get_entity(self._EVENT, uid)
+        return event_from_api(await self._fetch_event_by_uid(uid))
 
     @_SpondBase.require_authentication
     async def create_event(
@@ -805,7 +809,7 @@ class Spond(_SpondBase):
         member_ids: list[str] | None = None,
         invite_all: bool = False,
         comments_disabled: bool = False,
-    ) -> JSONDict:
+    ) -> Event:
         """Create a new event in a group.
 
         Nobody is invited unless `member_ids` or `invite_all` is given.
@@ -827,7 +831,7 @@ class Spond(_SpondBase):
         description : str, optional
             Event description.
         member_ids : list[str], optional
-            Member ids to invite (as in `group["members"][i]["id"]`). Cannot
+            Member ids to invite (the `uid` of a `Member`). Cannot
             be combined with `invite_all`.
         invite_all : bool, optional
             Invite every member of the group. Defaults to False.
@@ -836,7 +840,7 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
+        Event
             The created event as returned by the Spond API, including its new
             `id`.
 
@@ -862,7 +866,7 @@ class Spond(_SpondBase):
             # Refresh the cache, so recently added members are invited too.
             await self.get_groups()
             group = await self.get_group(group_id)
-            invited_ids = [member["id"] for member in group["members"]]
+            invited_ids = [member.uid for member in group.members]
         elif member_ids is not None:
             invited_ids = member_ids
         else:
@@ -881,7 +885,7 @@ class Spond(_SpondBase):
             "maxAccepted": 0,
             "rsvpDate": None,
             "location": None,
-            "owners": [{"id": profile["id"]}],
+            "owners": [{"id": profile.uid}],
             "visibility": "INVITEES",
             "participantsHidden": False,
             "autoReminderType": "DISABLED",
@@ -897,7 +901,8 @@ class Spond(_SpondBase):
         if end is not None:
             data["endTimestamp"] = self._to_api_timestamp(end)
 
-        return await self._post_authenticated(f"{self.api_url}sponds", data)
+        created = await self._post_authenticated(f"{self.api_url}sponds", data)
+        return event_from_api(created)
 
     @staticmethod
     def _to_api_timestamp(value: datetime) -> str:
@@ -912,7 +917,7 @@ class Spond(_SpondBase):
         uid: str,
         member_ids: list[str] | None = None,
         invite_all: bool = False,
-    ) -> JSONDict:
+    ) -> Event:
         """Invite group members to an existing event.
 
         Invitations are sent immediately. Members who are already invited stay
@@ -927,14 +932,14 @@ class Spond(_SpondBase):
         uid : str
             UID of the event.
         member_ids : list[str], optional
-            Member ids to invite (as in `group["members"][i]["id"]`).
+            Member ids to invite (the `uid` of a `Member`).
         invite_all : bool, optional
             Invite every member of the event's group. Defaults to False.
 
         Returns
         -------
-        JSONDict
-            The updated event as returned by the Spond API.
+        Event
+            The updated event.
 
         Raises
         ------
@@ -949,7 +954,7 @@ class Spond(_SpondBase):
         if invite_all == (member_ids is not None):
             raise ValueError("Use either `member_ids` or `invite_all`.")
 
-        event = await self.get_event(uid)
+        event = await self._fetch_event_by_uid(uid)
         recipients = event["recipients"]
         group = recipients["group"]
         group_member_ids = [member["id"] for member in group["members"]]
@@ -972,9 +977,10 @@ class Spond(_SpondBase):
                 id_ for id_ in group_member_ids if id_ in invited_ids or id_ in new_ids
             ],
         }
-        return await self._post_authenticated(
+        updated = await self._post_authenticated(
             f"{self.api_url}sponds/{uid}/recipients", data
         )
+        return event_from_api(updated)
 
     @staticmethod
     def _invited_ids(event: JSONDict) -> set[str]:
@@ -989,10 +995,10 @@ class Spond(_SpondBase):
         }
 
     @_SpondBase.require_authentication
-    async def update_event(self, uid: str, updates: JSONDict) -> JSONDict:
+    async def update_event(self, uid: str, updates: JSONDict) -> Event:
         """Update an existing event by merging changes into the current state.
 
-        The implementation fetches the event via `_get_entity()`, copies the
+        The implementation fetches the event, copies the
         fields present in `_EVENT_TEMPLATE` from the existing event as the
         base, then overlays any keys provided in `updates`. The merged event
         is POSTed back to `sponds/{uid}`.
@@ -1002,7 +1008,7 @@ class Spond(_SpondBase):
         uid : str
             UID of the event to update.
         updates : JSONDict
-            Mapping of keys to new values. Fields that are left out, or set
+            Mapping of Spond's own field names to new values. Fields that are left out, or set
             to `None`, keep their current value. Use an empty value such as
             `""` or `[]` to clear a field. Example:
 
@@ -1012,9 +1018,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        JSONDict
-            The Spond API response from the POST — the updated event as
-            persisted server-side.
+        Event
+            The updated event.
 
         Raises
         ------
@@ -1032,7 +1037,7 @@ class Spond(_SpondBase):
         if unknown_keys:
             raise ValueError(f"These keys can't be updated: {unknown_keys}")
 
-        event = await self._get_entity(self._EVENT, uid)
+        event = await self._fetch_event_by_uid(uid)
         url = f"{self.api_url}sponds/{uid}"
 
         base_event = self._EVENT_TEMPLATE.copy()
@@ -1043,7 +1048,7 @@ class Spond(_SpondBase):
                 base_event[key] = event[key]
 
         async with self._request("post", url, json=base_event) as r:
-            return await r.json()
+            return event_from_api(await r.json())
 
     @_SpondBase.require_authentication
     async def get_event_attendance_xlsx(self, uid: str) -> bytes:
@@ -1082,7 +1087,7 @@ class Spond(_SpondBase):
             return await r.read()
 
     @_SpondBase.require_authentication
-    async def get_lineups(self, uid: str) -> list[JSONDict]:
+    async def get_lineups(self, uid: str) -> list[Lineup]:
         """Retrieve the line-ups set for a match event.
 
         Line-ups are created in the Spond mobile app. The web client does not
@@ -1099,25 +1104,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict]
-            One dict per line-up; an event may hold several. Each contains
-            `id`, `spondId`, `name`, `activityType`, `visibility`, `players`
-            and `substitutes`. Empty list if no line-up has been set.
-
-            Entries in `players` always carry normalised pitch coordinates
-            `x` and `y` in the range 0.0-1.0, where `y` runs from the
-            opponent's goal at 0.0 to the team's own goal at 1.0.
-
-            A slot with a player assigned to it also carries a `membershipId`
-            (matching a member `id` from `get_groups()`) and a `playerName`.
-            Both are optional: an unfilled slot in the formation omits
-            `membershipId` entirely, and its `playerName` is an empty string
-            or absent. `substitutes` entries carry `membershipId` and
-            `playerName` on the same optional basis, without coordinates.
-
-            `formationId` is present only when a formation template was
-            applied, and absent when the players were positioned freely.
-            Where present, resolve it against `get_formations()`.
+        list[Lineup]
+            The line-ups. An event can have several. Empty if there are none.
 
         Raises
         ------
@@ -1126,25 +1114,20 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}sponds/{uid}/lineups"
         async with self._request("get", url) as r:
-            return await r.json()
+            return [Lineup.model_validate(lineup) for lineup in await r.json()]
 
     @_SpondBase.require_authentication
-    async def get_formations(self) -> list[JSONDict]:
+    async def get_formations(self) -> list[Formation]:
         """Retrieve Spond's catalogue of formation templates.
 
         A static reference list, identical for all groups, used to resolve the
-        `formationId` from `get_lineups()` to a readable formation name. The
+        `formation_uid` from `get_lineups()` to a readable formation name. The
         full response is cached on `self.formations`.
 
         Returns
         -------
-        list[JSONDict]
-            One dict per formation, each with `id`, `name` (e.g. `"4-4-2"`),
-            `teamSize`, and a `positions` list of `{name, x, y}` holding the
-            template's default coordinates.
-
-            Note that each position's `name` is a localisation key such as
-            `"lineup_football_goalkeeper"`, not a display string.
+        list[Formation]
+            The formations.
 
         Raises
         ------
@@ -1153,8 +1136,8 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}lineups/formations"
         async with self._request("get", url) as r:
-            self.formations = await r.json()
-            return self.formations
+            self.formations = [Formation.model_validate(f) for f in await r.json()]
+        return self.formations
 
     @_SpondBase.require_authentication
     async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
@@ -1170,7 +1153,7 @@ class Spond(_SpondBase):
             UID of the event.
         user : str
             UID of the member whose response to change. Note: this is the
-            *member's* id (as seen in `group["members"][i]["id"]`), not the
+            *member's* `uid`, not the
             authenticated user's id.
         payload : JSONDict
             The response body. Common shapes:
@@ -1193,58 +1176,6 @@ class Spond(_SpondBase):
         url = f"{self.api_url}sponds/{uid}/responses/{user}"
         async with self._request("put", url, json=payload) as r:
             return await r.json()
-
-    @_SpondBase.require_authentication
-    async def _get_entity(self, entity_type: str, uid: str) -> JSONDict:
-        """Internal lookup helper shared by `get_event` and `get_group`.
-
-        Events are fetched directly by uid. Groups are looked up in
-        `self.groups`, triggering a fetch via `get_groups()` if the cache is
-        empty, then linearly scanned for a matching `id`. Raises an error
-        when nothing matches, also when the account has no groups.
-
-        Parameters
-        ----------
-        entity_type : str
-            One of `self._EVENT` (`"event"`) or `self._GROUP` (`"group"`).
-        uid : str
-            UID of the entity to find.
-
-        Returns
-        -------
-        JSONDict
-            The matching entity dict.
-
-        Raises
-        ------
-        EventNotFoundError, GroupNotFoundError
-            No entity with that id was found.
-        SpondAPIError
-            The event fetch failed with a non-404 API error.
-        NotImplementedError
-            `entity_type` is something other than `"event"` or `"group"`.
-        """
-        if entity_type == self._EVENT:
-            # Direct fetch by uid, so this is not constrained by
-            # `get_events()`'s default `max_events` cap or its
-            # `include_scheduled=False` filter.
-            return await self._fetch_event_by_uid(uid)
-        if entity_type == self._GROUP:
-            if not self.groups:
-                await self.get_groups()
-            entities = self.groups
-        else:
-            errmsg = f"Entity type '{entity_type}' is not supported."
-            raise NotImplementedError(errmsg)
-
-        errmsg = f"No {entity_type} with id='{uid}'."
-        if not entities:
-            raise GroupNotFoundError(errmsg)
-
-        for entity in entities:
-            if entity["id"] == uid:
-                return entity
-        raise GroupNotFoundError(errmsg)
 
     async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
         """Fetch a single event from the singular endpoint.

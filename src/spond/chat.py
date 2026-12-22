@@ -1,0 +1,48 @@
+"""Chats and their messages."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import Field
+
+from . import JSONDict
+from ._model import SpondModel
+
+
+class Message(SpondModel):
+    """A message in a chat. Messages have no `uid`, only a number in the chat."""
+
+    chat_uid: str | None = Field(default=None, alias="chatId")
+    number: int | None = Field(default=None, alias="msgNum")
+    type: str = ""
+    """For example `"TEXT"`, `"IMAGES"` or `"SPOND"` for a shared event."""
+    user_uid: str | None = Field(default=None, alias="user")
+    """The `uid` of the sender's account, as in `Person.profile`. None for
+    messages from Spond itself."""
+    timestamp: datetime | None = None
+    text: str = ""
+    """Empty for messages that are not text."""
+    images: list[Any] = Field(default_factory=list)
+    reactions: JSONDict = Field(default_factory=dict)
+
+
+class Chat(SpondModel):
+    """A chat with one or more people."""
+
+    uid: str = Field(alias="id")
+    name: str = ""
+    """Empty for some chats, for example with one person."""
+    type: str = ""
+    group_uid: str | None = Field(default=None, alias="groupId")
+    participants: list[str] = Field(default_factory=list)
+    """The `uid`s of the participants' accounts, as in `Person.profile`."""
+    newest_timestamp: datetime | None = None
+    unread: bool = False
+    muted: bool = False
+    message: Message | None = None
+    """The latest message."""
+
+    def __str__(self) -> str:
+        return f"Chat(uid={self.uid!r}, name={self.name!r})"

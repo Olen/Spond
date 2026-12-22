@@ -5,6 +5,21 @@
 ### Breaking changes
 
 - `pydantic` 2.14 or newer is required.
+- **Methods return objects instead of dictionaries.** Use attributes instead of keys:
+
+  | Version 1 | Version 2 |
+  |---|---|
+  | `event["heading"]` | `event.heading` |
+  | `event["id"]` | `event.uid` |
+  | `event["startTimestamp"]` (text) | `event.start_time` (a `datetime`) |
+  | `event["responses"]["acceptedIds"]` | `event.responses.accepted_uids` |
+  | `member["firstName"]` | `member.first_name` |
+  | `member["subGroups"]`, `member["roles"]` | `member.subgroup_uids`, `member.role_uids` |
+  | `member["fields"]` | `member.custom_fields` |
+  | `event.get("description")` | `event.description` |
+
+  Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json")` on any of the objects returns a dictionary with the old names.
+- `send_message()` raises `ValueError` if the recipient has no Spond account. Before, it raised `KeyError`.
 
 ### New
 

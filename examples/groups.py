@@ -1,5 +1,4 @@
 import asyncio
-import json
 from pathlib import Path
 
 from config import password, username
@@ -10,13 +9,13 @@ EXPORT_DIRPATH = Path("./exports")
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
-    groups = await s.get_groups()
+    async with spond.Spond(username=username, password=password) as s:
+        groups = await s.get_groups()
     EXPORT_DIRPATH.mkdir(exist_ok=True)
 
     for group in groups:
-        name = group["name"]
-        data = json.dumps(group, indent=4, sort_keys=True)
+        name = group.name
+        data = group.model_dump_json(indent=4, exclude_unset=True)
         keepcharacters = (" ", ".", "_")
         base_filename = "".join(
             c for c in name if c.isalnum() or c in keepcharacters
@@ -25,8 +24,6 @@ async def main() -> None:
         print(json_filepath)
         with json_filepath.open("w") as out_file:
             out_file.write(data)
-
-    await s.clientsession.close()
 
 
 loop = asyncio.new_event_loop()

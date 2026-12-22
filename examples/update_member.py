@@ -8,26 +8,28 @@ import asyncio
 
 from config import group_id, password, username
 
-from spond import JSONDict, spond
+from spond import spond
+from spond.group import Group
+from spond.person import Member
 
 FIRST_NAME = "Test"
 FIELD_NAME = "Racing Category"
 NEW_VALUE = "1"
 
 
-def find_member(group: JSONDict, first_name: str) -> JSONDict | None:
+def find_member(group: Group, first_name: str) -> Member | None:
     """Return the first member with the given first name."""
-    for member in group["members"]:
-        if member["firstName"] == first_name:
+    for member in group.members:
+        if member.first_name == first_name:
             return member
     return None
 
 
-def find_field_id(group: JSONDict, field_name: str) -> str | None:
+def find_field_id(group: Group, field_name: str) -> str | None:
     """Return the id of the custom field with the given name."""
-    for field in group["fieldDefs"]:
-        if field["name"] == field_name:
-            return field["id"]
+    for field in group.field_defs:
+        if field.name == field_name:
+            return field.uid
     return None
 
 
@@ -43,9 +45,10 @@ async def main() -> None:
         elif field_id is None:
             print(f"Could not find a custom field called {FIELD_NAME}")
         else:
-            member["fields"][field_id] = NEW_VALUE
-            await s.update_member(group_id, member)
-            print(f"Updated {member['firstName']} {member['lastName']}")
+            member.custom_fields[field_id] = NEW_VALUE
+            data = member.model_dump(mode="json", exclude_unset=True)
+            await s.update_member(group_id, data)
+            print(f"Updated {member.full_name}")
     finally:
         await s.clientsession.close()
 

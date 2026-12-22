@@ -8,12 +8,25 @@ class for this API and `spond.spond.Spond` for everything else.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar
+from datetime import datetime
+from typing import ClassVar
 
+from pydantic import Field
+
+from ._model import SpondModel
 from .base import _SpondBase
 
-if TYPE_CHECKING:
-    from . import JSONDict
+
+class Transaction(SpondModel):
+    """A payment in Spond Club."""
+
+    uid: str = Field(alias="id")
+    paid_at: datetime | None = None
+    payment_name: str = ""
+    paid_by_name: str = ""
+
+    def __str__(self) -> str:
+        return f"Transaction(uid={self.uid!r}, payment_name={self.payment_name!r})"
 
 
 class SpondClub(_SpondBase):
@@ -37,7 +50,7 @@ class SpondClub(_SpondBase):
         ) as sc:
             txs = await sc.get_transactions(club_id="ABCD1234...", max_items=50)
             for t in txs:
-                print(t["paidAt"], t["paymentName"], t["paidByName"])
+                print(t.paid_at, t.payment_name, t.paid_by_name)
 
     asyncio.run(main())
     ```
@@ -73,7 +86,7 @@ class SpondClub(_SpondBase):
         super().__init__(
             username, password, self._API_BASE_URL, access_token=access_token
         )
-        self.transactions: list[JSONDict] | None = None
+        self.transactions: list[Transaction] | None = None
 
     @staticmethod
     def _access_token_from(login_result: dict) -> str | None:
@@ -105,7 +118,7 @@ class SpondClub(_SpondBase):
     @_SpondBase.require_authentication
     async def get_transactions(
         self, club_id: str, skip: int | None = None, max_items: int = 100
-    ) -> list[JSONDict]:
+    ) -> list[Transaction]:
         """Retrieve transactions/payments for a Spond Club.
 
         Spond's transactions endpoint returns at most 25 records per request,
@@ -113,9 +126,7 @@ class SpondClub(_SpondBase):
         reached or the server returns an empty page. The result is cached on
         `self.transactions`, and replaced by the next call.
 
-        Each transaction dict typically includes at least `id`, `paidAt`,
-        `paymentName`, and `paidByName`. See `examples/transactions.py` for
-        a usage example.
+        See `examples/transactions.py` for a usage example.
 
         Parameters
         ----------
@@ -133,7 +144,7 @@ class SpondClub(_SpondBase):
 
         Returns
         -------
-        list[JSONDict]
+        list[Transaction]
             The transactions. Empty list if the club has none.
 
         Raises
@@ -143,7 +154,7 @@ class SpondClub(_SpondBase):
         """
         url = f"{self.api_url}transactions"
         headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
-        transactions: list[JSONDict] = []
+        transactions: list[Transaction] = []
 
         while len(transactions) < max_items:
             params = None if skip is None else {"skip": skip}
@@ -151,7 +162,7 @@ class SpondClub(_SpondBase):
                 page = await r.json()
             if not page:
                 break
-            transactions.extend(page)
+            transactions.extend(Transaction.model_validate(t) for t in page)
             skip = (skip or 0) + len(page)
 
         self.transactions = transactions
