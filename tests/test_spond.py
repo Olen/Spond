@@ -1152,6 +1152,44 @@ class TestFailedRequests:
         assert s.groups is s.events is s.posts is s.messages is s.profile is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "kwargs", "path"),
+        [
+            ("get_messages", {}, "/chats/"),
+            ("send_message", {"text": "Hi", "chat_id": "CHAT1"}, "/messages"),
+            (
+                "send_message",
+                {"text": "Hi", "user": "M1", "group_uid": "GID1"},
+                "/messages",
+            ),
+        ],
+    )
+    async def test_chat_when_already_logged_in(
+        self,
+        method: str,
+        kwargs: JSONDict,
+        path: str,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_token: str,
+    ) -> None:
+        request = self._fail_all_requests(monkeypatch)
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        s._auth = "MOCK_CHAT_AUTH"
+        s._chat_url = "https://chat.example.invalid"
+        s.groups = [
+            {"id": "GID1", "members": [{"id": "M1", "profile": {"id": "PROFILE1"}}]}
+        ]
+
+        with pytest.raises(ValueError, match="401: Not authenticated"):
+            await getattr(s, method)(**kwargs)
+        await s.clientsession.close()
+
+        request.assert_called_once()
+        assert request.call_args.args == (f"https://chat.example.invalid{path}",)
+        assert request.call_args.kwargs["headers"] == {"auth": "MOCK_CHAT_AUTH"}
+
+    @pytest.mark.asyncio
     async def test_update_event(
         self, monkeypatch: pytest.MonkeyPatch, mock_token: str
     ) -> None:
@@ -1178,7 +1216,7 @@ class TestFailedRequests:
         await sc.clientsession.close()
 
     @staticmethod
-    def _fail_all_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fail_all_requests(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         response = MagicMock(ok=False, status=401)
         response.text = AsyncMock(return_value="Not authenticated")
         response.json = AsyncMock(return_value={"error": "Not authenticated"})
@@ -1186,6 +1224,7 @@ class TestFailedRequests:
         request.return_value.__aenter__.return_value = response
         for http_method in ("get", "post", "put"):
             monkeypatch.setattr(f"aiohttp.ClientSession.{http_method}", request)
+        return request
 
 
 class TestInviteToEvent:
