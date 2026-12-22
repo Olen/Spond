@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -227,7 +227,9 @@ class TestEventMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_update_member(self, mock_put, mock_payload, mock_token) -> None:
+    async def test_update_member(
+        self, mock_put: MagicMock, mock_payload: JSONDict, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -407,7 +409,9 @@ class TestExportMethod:
 class TestExportMembersMethod:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_export_members(self, mock_get, mock_token) -> None:
+    async def test_get_export_members(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -432,7 +436,7 @@ class TestExportMembersMethod:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_export_members__api_error_raises(
-        self, mock_get, mock_token
+        self, mock_get: MagicMock, mock_token: str
     ) -> None:
         """A failed request must not be returned as spreadsheet data."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
@@ -489,7 +493,9 @@ class TestLineupMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__happy_path(self, mock_get, mock_token) -> None:
+    async def test_get_lineups__happy_path(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that get_lineups returns the event's line-ups."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -513,7 +519,9 @@ class TestLineupMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__no_lineup_set(self, mock_get, mock_token) -> None:
+    async def test_get_lineups__no_lineup_set(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that an event with no line-up returns an empty list."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -527,7 +535,9 @@ class TestLineupMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_formations__happy_path(self, mock_get, mock_token) -> None:
+    async def test_get_formations__happy_path(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that get_formations returns and caches the formation catalogue."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -552,7 +562,9 @@ class TestLineupMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_lineups__api_error_raises(self, mock_get, mock_token) -> None:
+    async def test_get_lineups__api_error_raises(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -567,7 +579,9 @@ class TestLineupMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_formations__api_error_raises(self, mock_get, mock_token) -> None:
+    async def test_get_formations__api_error_raises(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -717,7 +731,9 @@ class TestCreateMethods:
     }
 
     @staticmethod
-    def _mock_post_response(mock_post, response: JSONDict, ok: bool = True) -> None:
+    def _mock_post_response(
+        mock_post: MagicMock, response: JSONDict, ok: bool = True
+    ) -> None:
         mock_post.return_value.__aenter__.return_value.ok = ok
         mock_post.return_value.__aenter__.return_value.status = 200 if ok else 400
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
@@ -729,7 +745,9 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_post__happy_path(self, mock_post, mock_token) -> None:
+    async def test_create_post__happy_path(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         self._mock_post_response(mock_post, {"id": "POST1"})
@@ -754,7 +772,9 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_post__api_error_raises(self, mock_post, mock_token) -> None:
+    async def test_create_post__api_error_raises(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         self._mock_post_response(mock_post, {}, ok=False)
@@ -764,7 +784,9 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_post_comment__happy_path(self, mock_post, mock_token) -> None:
+    async def test_create_post_comment__happy_path(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         self._mock_post_response(mock_post, {"id": "C1", "text": "Hi"})
@@ -781,7 +803,7 @@ class TestCreateMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_create_event__invites_nobody_by_default(
-        self, mock_post, mock_token
+        self, mock_post: MagicMock, mock_token: str
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -808,7 +830,7 @@ class TestCreateMethods:
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_create_event__invite_all_uses_fresh_member_list(
-        self, mock_post, mock_get, mock_token
+        self, mock_post: MagicMock, mock_get: MagicMock, mock_token: str
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -828,7 +850,7 @@ class TestCreateMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_create_event__member_ids_with_invite_all_raises(
-        self, mock_post, mock_token
+        self, mock_post: MagicMock, mock_token: str
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -843,7 +865,7 @@ class TestCreateMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_create_event__with_end_and_selected_members(
-        self, mock_post, mock_token
+        self, mock_post: MagicMock, mock_token: str
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -860,7 +882,7 @@ class TestCreateMethods:
         assert payload["recipients"]["groupMembers"] == ["M2"]
 
     @pytest.mark.asyncio
-    async def test_create_event__naive_datetime_raises(self, mock_token) -> None:
+    async def test_create_event__naive_datetime_raises(self, mock_token: str) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 

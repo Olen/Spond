@@ -13,7 +13,7 @@ from spond import spond
 #
 # Lots of globals as code is used in Jupyter notebook across different cells
 #
-async def get_spond_group(s) -> None:
+async def get_spond_group(s: spond.Spond) -> None:
     global members, fieldDefs, field_id_race_plate
     global field_id_date_added, field_id_grade, field_id_racing_category
     global field_id_leave_early, field_id_ride_home, field_id_school
