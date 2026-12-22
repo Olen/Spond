@@ -1,3 +1,4 @@
 username = 'user@name.invalid'
 password = 'Pa55w0rd'
 club_id = '1234567890'
+group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # used by update_member.py

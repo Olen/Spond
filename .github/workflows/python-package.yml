@@ -1,4 +1,4 @@
-# Install Poetry, dependencies, run tests with a range of Python versions on Ubuntu Linux
+# Lint and test with a range of Python versions on Ubuntu Linux with uv
 
 name: Python package
 
@@ -8,6 +8,9 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
 
@@ -15,39 +18,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
     - name: Check out repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        # Install a specific version of uv
+        version: "0.13.0"
+
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
-    - name: Install Poetry
-      uses: snok/install-poetry@v1
-      with:
-        virtualenvs-create: true
-        virtualenvs-in-project: true
-    - name: Install project
-      run: poetry install
-    - name: Lint imports with isort
-      # Use command line due to bugs/docs gaps with official `isort/isort-action`.
-      # Exit with error if the code is not properly formatted; show diffs;
-      # `black` compatibility.
-      # Only target files in `spond` and `test` due to unreliable behaviour on files in
-      # root directory.
-      # Diffs reported for these files should be the same as fixes made by running
-      # `isort .` in the root project folder, which picks up config from
-      # `pyproject.toml`.
-      run: |
-        source $VENV
-        isort spond --check-only --diff --profile black
-        isort tests --check-only --diff --profile black
-    - name: Lint with black
-      # by default: exit with error if the code is not properly formatted; show diffs
-      uses: psf/black@stable
+
+    - name: Sync dependencies, asserting lockfile is up-to-date
+      run: uv sync --locked
+
+    - name: Lint with ruff
+      # By default, exit with error if rule violations, report issues.
+      # Picks up config from `pyproject.toml`.
+      run: uv run ruff check
+
+    - name: Check format with ruff
+      # By default, exit with error if the code is not properly formatted.
+      # Picks up config from `pyproject.toml`.
+      run: uv run ruff format --check --diff
+
     - name: Test with pytest
-      run: |
-        source $VENV
-        pytest
+      run: uv run pytest

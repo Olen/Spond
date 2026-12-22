@@ -3,18 +3,18 @@
 
 Simple, unofficial library with some example scripts to access data from the [Spond](https://spond.com/) API.
 
-> [!WARNING]
-> Notice breaking changes from versions =< 0.99 to versions >= 1.0
-
 ## Install
 
 `pip install spond`
 
+### Requirements
+
+- Python 3.11 or later
+- `aiohttp` 3.14.4 or later
+
 ## Usage
 
 You need a username and password from Spond
-
-
 
 ### Example code
 
@@ -61,12 +61,49 @@ Either specify an existing `chat_id`, or both `user` and `group_uid` for a new c
 ### get_event_attendance_xlsx()
 Get Excel attendance report for a single event, available via the web client.
 
+### get_lineups(uid)
+Get the line-ups set for a match event, including each player's normalised pitch coordinates and the substitutes.
+Line-ups are created in the Spond mobile app and are not rendered by the web client.
+They carry `HOSTS_AND_ADMINS_ONLY` visibility, so they are readable only by an event's hosts and admins.
+
+### get_formations()
+Get Spond's catalogue of formation templates, used to resolve the `formationId` from `get_lineups()` to a name such as `4-4-2`.
+
 ### change_response()
 Change a member's response for an event (e.g. accept/decline)
 
+### get_posts()
+Retrieve posts from group walls.
+
+### create_post(group_id, title, body, comments_disabled=False)
+Publish a post on a group wall. Members are notified as for any other post.
+
+### create_post_comment(post_id, text)
+Add a comment to a post.
+
+### create_event(group_id, heading, start, end=None, description="", member_ids=None, invite_all=False, comments_disabled=False)
+Create an event. `start` and `end` must be timezone-aware datetimes.
+Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
+Invitations are sent immediately.
+
+### invite_to_event(uid, member_ids=None, invite_all=False)
+Invite members to an existing event, for example one created without invitations.
+Use either `member_ids` or `invite_all=True`. Members who are already invited stay invited.
+
+### get_profile()
+Retrieve information connected to the user's account.
+
+### update_member()
+Change details about a member. First use get_groups() to get all the member details,
+find the member you want to change and make the changes, then use this method to
+update in Spond.
+
+### get_members_xlsx()
+Get the Excel member export that is downloadable from the Spond web page.
+
 ## Example scripts
 
-The following scripts are included as examples.  Some of the scripts might require additional packages to be installed (csv, ical etc).
+The following scripts are included in `examples/`.  Some of the scripts might require additional packages to be installed (csv, ical etc).
 
 Rename the file `config.py.sample` to `config.py` and add your username and password to the file before running the samples.
 
@@ -76,14 +113,59 @@ Generates an ics-file of upcoming events.
 ### groups.py
 Generates a json-file for each group you are a member of.
 
+### lineups.py
+Prints a text pitch diagram of the line-up for each match event that has one, using the players' normalised coordinates.
+
 ### attendance.py &lt;-f from_date&gt; &lt;-t to_date&gt; [-a]
 Generates a csv-file for each event between `from_date` and `to_date` with attendance status of all organizers.  The optional parameter `-a` also includes all members that has been invited.
 
 ### transactions.py
 Generates a csv-file for transactions / payments appeared in [Spond Club](https://www.spond.com/spond-club-overview/) > Finance > Payments.
 
+### manual_test_functions.py
+Demonstrates most `get...()` methods.
+
 ## AsyncIO
 [Asyncio](https://docs.python.org/3/library/asyncio.html) might seem intimidating in the beginning, but for basic stuff, it is quite easy to follow the examples above, and just remeber to prefix functions that use the API with `async def ...` and to `await` all API-calls and all calls to said functions.
 
 [This article](https://realpython.com/async-io-python/) will give a nice introduction to both why, when and how to use asyncio in projects.
 
+## API documentation
+
+The library's API documentation is generated from the docstrings in `src/spond`
+using [pdoc](https://pdoc.dev/) and published to GitHub Pages on every push
+to `main`:
+
+**[https://olen.github.io/Spond/](https://olen.github.io/Spond/)**
+
+To browse docs locally (useful when iterating on docstrings),
+start the pdoc dev server:
+
+```shell
+uv run pdoc --docformat numpy spond
+```
+
+A browser tab opens at `http://localhost:8080` with a searchable, navigable
+view of all public modules, classes, and methods, and a "View Source" link
+next to each one. Pages update automatically when the docstrings change.
+
+To generate static HTML instead:
+
+```shell
+uv run pdoc --docformat numpy -o docs/ spond
+```
+
+The `--docformat numpy` flag parses NumPy-style `Parameters`, `Returns`, and
+`Raises` sections as structured lists — omit it and the param list renders as
+one flat paragraph.
+
+## Contributing
+
+### Keeping a PR up to date with `main`
+
+Add the `updateme` label to a PR targeting `main` and a GitHub Actions workflow will automatically merge `main` into the PR branch every time `main` advances. This is opt-in: PRs without the label are left alone.
+
+Limitations:
+- Only acts on PRs whose base branch is `main`. PRs targeting other branches are ignored even with the label.
+- Only works for PRs from branches in this repository. PRs from forks cannot be pushed to via the workflow's token and will be skipped (the workflow logs which PRs it skipped).
+- If `gh pr update-branch` fails for a given PR (merge conflict, branch protection rule, transient API error, etc.), that PR is skipped for this run and the failure is logged. The label stays on, so the next push to `main` will retry automatically.

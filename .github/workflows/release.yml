@@ -1,0 +1,85 @@
+name: Release to PyPI
+
+on:
+  push:
+    branches:
+      - main  # Adjust if your default branch is different
+    paths:
+      - 'pyproject.toml'
+
+permissions:
+  id-token: write  # Required for OIDC authentication
+  contents: write
+
+
+jobs:
+  release:
+    name: 🎯 Create Release & Publish to PyPI
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'Olen'  # Make sure this is not a fork
+
+    steps:
+      - name: 🛎️ Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Requried to check if a tag exists already
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Install a specific version of uv
+          version: "0.13.0"
+
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: 🔍 Extract version with uv
+        id: get_version
+        run: |
+          VERSION=$(uv version --short)
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "🔢 Extracted version: $VERSION"
+
+      # Any pyproject.toml edit triggers this workflow, but only a version bump
+      # is a release. An unchanged version is a no-op, not a failure — so record
+      # it as an output and skip the remaining steps rather than exiting 1.
+      - name: 🔍 Check if Git tag exists
+        id: check_tag
+        run: |
+          if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
+            echo "⚠️ Tag v${VERSION} already exists. Nothing to release."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "🆕 No tag v${VERSION} yet. Releasing."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "🏷️ Create new tag"
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: rickstaa/action-create-tag@v1
+        id: "tag_create"
+        with:
+          tag: "v${{ env.VERSION }}"
+          tag_exists_error: false
+          message: "✅ Tag Version v${{ env.VERSION }} created"
+
+      - name: 🚀 Create GitHub Release
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: 🎉 Release v${{ env.VERSION }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: 🏗️ Build package with uv
+        if: steps.check_tag.outputs.exists == 'false'
+        run: uv build
+
+      - name: 🚀 Publish to PyPI with OpenID
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: pypa/gh-action-pypi-publish@release/v1
+
