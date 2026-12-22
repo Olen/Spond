@@ -10,7 +10,8 @@ import asyncio
 import tempfile
 
 from config import club_id, password, username
-from spond import club, spond, JSONDict
+from spond import club, spond
+from spond.chat import Chat
 
 DUMMY_ID = "DUMMY_ID"
 
@@ -28,21 +29,21 @@ async def main() -> None:
     # Profile
     print("\nGetting profile...")
     profile = await s.get_profile()
-    print(_profile_summary(profile))
+    print(profile)
 
     # Groups
     print("\nGetting all groups...")
     groups = await s.get_groups()
     print(f"{len(groups)} groups:")
     for i, group in enumerate(groups):
-        print(f"[{i}] {_group_summary(group)}")
+        print(f"[{i}] {group}")
 
     # Events
     print(f"\nGetting up to {MAX_EVENTS} events...")
     events = await s.get_events(max_events=MAX_EVENTS)
     print(f"{len(events)} events:")
     for i, event in enumerate(events):
-        print(f"[{i}] {_event_summary(event)}")
+        print(f"[{i}] {event}")
 
     # Chats (messages)
     print(f"\nGetting up to {MAX_CHATS} chats...")
@@ -56,17 +57,17 @@ async def main() -> None:
     posts = await s.get_posts(max_posts=MAX_POSTS)
     print(f"{len(posts)} posts:")
     for i, post in enumerate(posts):
-        print(f"[{i}] {_post_summary(post)}")
+        print(f"[{i}] {post}")
 
     # Single-event fetch (uses the singular `sponds/{uid}` endpoint)
     print("\nGetting the first event by id...")
     e = events[0]
-    event = await s.get_event(e["id"])
-    print(_event_summary(event))
+    event = await s.get_event(e.uid)
+    print(event)
 
     # Attendance export
     print("\nGetting attendance report for the first event...")
-    data = await s.get_event_attendance_xlsx(e["id"])
+    data = await s.get_event_attendance_xlsx(e.uid)
     with tempfile.NamedTemporaryFile(
         mode="wb",
         suffix=".xlsx",
@@ -88,53 +89,16 @@ async def main() -> None:
     )
     print(f"{len(transactions)} transactions:")
     for i, t in enumerate(transactions):
-        print(f"[{i}] {_transaction_summary(t)}")
+        print(f"[{i}] {t}")
 
     await sc.clientsession.close()
 
 
-def _profile_summary(profile: JSONDict) -> str:
-    return (
-        f"id='{profile['id']}', "
-        f"firstName='{profile['firstName']}, "
-        f"lastName='{profile['lastName']}'"
-    )
-
-
-def _group_summary(group: JSONDict) -> str:
-    return f"id='{group['id']}', name='{group['name']}'"
-
-
-def _event_summary(event: JSONDict) -> str:
-    return (
-        f"id='{event['id']}', "
-        f"heading='{event['heading']}', "
-        f"startTimestamp='{event['startTimestamp']}'"
-    )
-
-
-def _chat_summary(chat: JSONDict) -> str:
-    msg_text = chat["message"].get("text", "")
-    return (
-        f"id='{chat['id']}', "
-        f"timestamp='{chat['message']['timestamp']}', "
-        f"text={_abbreviate(msg_text, length=64)}"
-    )
-
-
-def _post_summary(post: JSONDict) -> str:
-    return (
-        f"id='{post['id']}', timestamp='{post['timestamp']}', title='{post['title']}'"
-    )
-
-
-def _transaction_summary(transaction: JSONDict) -> str:
-    return (
-        f"id='{transaction['id']}', "
-        f"timestamp='{transaction['paidAt']}', "
-        f"payment_name='{transaction['paymentName']}', "
-        f"name={transaction['paidByName']}"
-    )
+def _chat_summary(chat: Chat) -> str:
+    if chat.message is None:
+        return str(chat)
+    text = _abbreviate(chat.message.text, length=64)
+    return f"{chat}, timestamp='{chat.message.timestamp}', text={text}"
 
 
 def _abbreviate(text: str, length: int) -> str:

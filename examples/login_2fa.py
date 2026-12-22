@@ -43,7 +43,7 @@ async def verify_in_new_client(saved: dict[str, str]) -> None:
         await s.login_2fa(code)
         groups = await s.get_groups()
         for group in groups:
-            print(group["name"])
+            print(group.name)
     finally:
         await s.clientsession.close()
 

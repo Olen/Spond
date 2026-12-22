@@ -7,7 +7,8 @@ from pathlib import Path
 
 from config import password, username
 
-from spond import spond
+from spond import PersonNotFoundError, spond
+from spond.event import Event
 
 EXPORT_DIRPATH = Path("./exports")
 
@@ -35,100 +36,47 @@ args = parser.parse_args()
 
 
 async def main() -> None:
-    session = spond.Spond(username=username, password=password)
-    events = await session.get_events(min_start=args.f, max_start=args.t)
     EXPORT_DIRPATH.mkdir(exist_ok=True)
-
-    for e in events:
-        base_filename = _sanitise_filename(f"{e['startTimestamp']}-{e['heading']}")
-        filepath = EXPORT_DIRPATH / f"{base_filename}.csv"
-        with filepath.open("w", newline="") as csvfile:
-            spamwriter = csv.writer(
-                csvfile, delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL
-            )
-
-            spamwriter.writerow(
-                ["Start", "End", "Description", "Name", "Answer", "Organizer"]
-            )
-            for o in e["owners"]:
-                name = await _derive_member_name(session, o["id"])
-                spamwriter.writerow(
-                    [
-                        e["startTimestamp"],
-                        e["endTimestamp"],
-                        e["heading"],
-                        name,
-                        o["response"],
-                        "X",
-                    ]
-                )
-            if args.a is True:
-                for r in e["responses"]["acceptedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "accepted",
-                        ]
-                    )
-                for r in e["responses"]["declinedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "declined",
-                        ]
-                    )
-                for r in e["responses"]["unansweredIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "unanswered",
-                        ]
-                    )
-                for r in e["responses"]["unconfirmedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "unconfirmed",
-                        ]
-                    )
-                for r in e["responses"]["waitinglistIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "waitinglist",
-                        ]
-                    )
-
-    await session.clientsession.close()
+    async with spond.Spond(username=username, password=password) as session:
+        events = await session.get_events(min_start=args.f, max_start=args.t)
+        for event in events:
+            await _write_attendance(session, event)
 
 
-async def _derive_member_name(spond_session: spond.Spond, member_id: str) -> str:
+async def _write_attendance(session: spond.Spond, event: Event) -> None:
+    """Write a CSV file with the answers for one event."""
+    base_filename = _sanitise_filename(f"{event.start_time}-{event.heading}")
+    filepath = EXPORT_DIRPATH / f"{base_filename}.csv"
+    with filepath.open("w", newline="") as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(["Start", "End", "Description", "Name", "Answer", "Organizer"])
+        event_columns = [event.start_time, event.end_time, event.heading]
+
+        for owner in event.owners:
+            name = await _derive_member_name(session, owner.uid)
+            writer.writerow([*event_columns, name, owner.response, "X"])
+
+        if args.a:
+            answers = {
+                "accepted": event.responses.accepted_uids,
+                "declined": event.responses.declined_uids,
+                "unanswered": event.responses.unanswered_uids,
+                "unconfirmed": event.responses.unconfirmed_uids,
+                "waitinglist": event.responses.waiting_list_uids,
+            }
+            for answer, member_uids in answers.items():
+                for member_uid in member_uids:
+                    name = await _derive_member_name(session, member_uid)
+                    writer.writerow([*event_columns, name, answer])
+
+
+async def _derive_member_name(session: spond.Spond, uid: str) -> str:
     """Return full name, or id if member can't be matched."""
     try:
-        person = await spond_session.get_person(member_id)
-    except KeyError:
-        return member_id
-    return f"{person['firstName']} {person['lastName']}"
+        person = await session.get_person(uid)
+    except PersonNotFoundError:
+        return uid
+    return person.full_name
 
 
 def _sanitise_filename(input_str: str) -> str:

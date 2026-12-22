@@ -3,23 +3,24 @@ import asyncio
 from config import password, username
 
 from spond import spond
+from spond.event import Match
+from spond.lineup import Lineup, LineupPlayer, Substitute
 
 PITCH_WIDTH = 62
 PITCH_HEIGHT = 21
 LABEL_MAX = 11
 
 
-def first_name(entry: dict) -> str:
+def first_name(player: Substitute) -> str:
     """First name of an assigned player, or a dash for an unfilled slot.
 
-    A line-up can hold positions with no player assigned; those carry only
-    coordinates, so `playerName` may be empty or missing entirely.
+    A line-up can have positions with no player in them.
     """
-    parts = (entry.get("playerName") or "").split()
+    parts = player.name.split()
     return parts[0] if parts else "-"
 
 
-def pitch_rows(players: list[dict]) -> list[str]:
+def pitch_rows(players: list[LineupPlayer]) -> list[str]:
     """Lay players out on a text grid using their normalised coordinates.
 
     `x` and `y` both run 0.0-1.0, with `y` measured from the opponent's goal,
@@ -42,10 +43,10 @@ def pitch_rows(players: list[dict]) -> list[str]:
             return
 
     # Deepest players first, so the goalkeeper keeps its cell in a collision.
-    for player in sorted(players, key=lambda p: p["y"], reverse=True):
+    for player in sorted(players, key=lambda p: p.y, reverse=True):
         label = first_name(player)[:LABEL_MAX]
-        row = round(player["y"] * (PITCH_HEIGHT - 1))
-        col = round(player["x"] * (PITCH_WIDTH - 1)) - len(label) // 2
+        row = round(player.y * (PITCH_HEIGHT - 1))
+        col = round(player.x * (PITCH_WIDTH - 1)) - len(label) // 2
         place(row, max(0, min(col, PITCH_WIDTH - len(label))), label)
 
     halfway = PITCH_HEIGHT // 2
@@ -54,30 +55,28 @@ def pitch_rows(players: list[dict]) -> list[str]:
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
+    async with spond.Spond(username=username, password=password) as s:
+        formations = {f.uid: f.name for f in await s.get_formations()}
+        for event in await s.get_events(max_events=100):
+            if isinstance(event, Match):
+                for lineup in await s.get_lineups(event.uid):
+                    print_lineup(event, lineup, formations)
 
-    formations = {f["id"]: f for f in await s.get_formations()}
-    events = await s.get_events(max_events=100)
 
-    for event in events:
-        if not event.get("matchEvent"):
-            continue
-        for lineup in await s.get_lineups(event["id"]):
-            formation = formations.get(lineup.get("formationId"))
-            print(f"\n{event['heading']} - {event['startTimestamp'][:10]}")
-            print(
-                f"{lineup['name']}: "
-                f"{formation['name'] if formation else 'no formation template'}"
-            )
-            print("+" + "-" * PITCH_WIDTH + "+  attacking")
-            for row in pitch_rows(lineup["players"]):
-                print(f"|{row}|")
-            print("+" + "-" * PITCH_WIDTH + "+  own goal")
-            substitutes = [first_name(p) for p in lineup["substitutes"]]
-            if substitutes:
-                print(f"Substitutes: {', '.join(substitutes)}")
+def print_lineup(event: Match, lineup: Lineup, formations: dict[str, str]) -> None:
+    """Print one line-up, with the pitch and the substitutes."""
+    formation = "no formation template"
+    if lineup.formation_uid is not None:
+        formation = formations.get(lineup.formation_uid, formation)
 
-    await s.clientsession.close()
+    print(f"\n{event.heading} - {event.start_time:%Y-%m-%d}")
+    print(f"{lineup.name}: {formation}")
+    print("+" + "-" * PITCH_WIDTH + "+  attacking")
+    for row in pitch_rows(lineup.players):
+        print(f"|{row}|")
+    print("+" + "-" * PITCH_WIDTH + "+  own goal")
+    if lineup.substitutes:
+        print(f"Substitutes: {', '.join(first_name(p) for p in lineup.substitutes)}")
 
 
 loop = asyncio.new_event_loop()

@@ -35,11 +35,25 @@ group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake
 async def main():
     async with spond.Spond(username=username, password=password) as s:
         group = await s.get_group(group_id)
-        print(group['name'])
+        print(group.name)
 
 asyncio.run(main())
 
 ```
+
+### Results
+
+The `get_...()` methods return objects, such as `Group`, `Member`, `Event` and `Post`:
+
+```python
+for event in await s.get_events():
+    print(event.start_time, event.heading, len(event.responses.accepted_uids))
+```
+
+- The [API documentation](https://olen.github.io/Spond/) lists the attributes of each type.
+- Times are timezone-aware `datetime` objects.
+- `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
+- `event.model_dump(mode="json")` returns a dictionary with the names Spond uses.
 
 ### SMS two-factor authentication
 
@@ -130,14 +144,14 @@ Line-ups are created in the Spond mobile app and are not rendered by the web cli
 They carry `HOSTS_AND_ADMINS_ONLY` visibility, so they are readable only by an event's hosts and admins.
 
 ### get_formations()
-Get Spond's catalogue of formation templates, used to resolve the `formationId` from `get_lineups()` to a name such as `4-4-2`.
+Get Spond's catalogue of formation templates, used to resolve the `formation_uid` from `get_lineups()` to a name such as `4-4-2`.
 
 ### change_response()
 Change a member's response for an event (e.g. accept/decline)
 
 ### get_posts([group_id, max_posts, include_comments, max_timestamp, prev_id])
 Retrieve posts from group walls, newest first.
-Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `id` as `prev_id`.
+Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `uid` as `prev_id`.
 
 ### create_post(group_id, title, body, comments_disabled=False)
 Publish a post on a group wall. Members are notified as for any other post.

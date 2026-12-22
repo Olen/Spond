@@ -1,0 +1,176 @@
+"""Tests for the typed models."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
+
+import pytest
+
+from spond.club import Transaction
+from spond.comment import Comment
+from spond.event import Event, Match, event_from_api
+from spond.group import Group
+from spond.lineup import Lineup
+from spond.person import Member
+
+if TYPE_CHECKING:
+    from spond import JSONDict
+
+EVENT: JSONDict = {
+    "id": "E1",
+    "heading": "Training",
+    "startTimestamp": "2027-01-20T18:00:00Z",
+    "location": {"id": "L1", "address": "Street 1"},
+    "responses": {"acceptedIds": ["M1"], "waitinglistIds": ["M2"]},
+    "somethingNew": {"a": 1},
+}
+
+
+def test_event__attributes() -> None:
+    event = event_from_api(EVENT)
+
+    assert type(event) is Event
+    assert event.uid == "E1"
+    assert event.start_time == datetime(2027, 1, 20, 18, 0, tzinfo=UTC)
+    assert event.end_time is None
+    assert event.location is not None
+    assert event.location.address == "Street 1"
+    assert event.responses.accepted_uids == ["M1"]
+    assert event.responses.waiting_list_uids == ["M2"]
+    assert event.responses.declined_uids == []
+    assert event.url == "https://spond.com/client/sponds/E1/"
+
+
+def test_event__can_be_turned_back_into_a_dictionary() -> None:
+    """Also for fields the library doesn't know."""
+    dumped = event_from_api(EVENT).model_dump(mode="json", exclude_unset=True)
+
+    assert dumped == EVENT
+
+
+def test_match() -> None:
+    match = event_from_api(
+        {
+            "id": "E1",
+            "matchEvent": True,
+            "matchInfo": {"type": "AWAY", "opponentName": "Rivals", "teamScore": 3},
+        }
+    )
+
+    assert isinstance(match, Match)
+    assert match.match_info.opponent_name == "Rivals"
+    assert match.match_info.team_score == 3
+    assert match.match_info.opponent_score is None
+
+
+def test_equal_when_the_contents_are_equal() -> None:
+    event = event_from_api(EVENT)
+    renamed = event_from_api({**EVENT, "heading": "Match"})
+
+    assert event == event_from_api(EVENT)
+    assert event != renamed
+    assert event.uid == renamed.uid
+
+
+def test_group__nested_objects() -> None:
+    group = Group.model_validate(
+        {
+            "id": "GID1",
+            "name": "Team",
+            "subGroups": [{"id": "SUB1", "name": "Juniors"}],
+            "roles": [{"id": "ROLE1", "name": "Coach", "permissions": ["events"]}],
+            "fieldDefs": [{"id": "F1", "name": "Shirt size"}],
+            "members": [
+                {
+                    "id": "M1",
+                    "firstName": "Kari",
+                    "lastName": "Nordmann",
+                    "dateOfBirth": "2015-05-17",
+                    "subGroups": ["SUB1"],
+                    "roles": ["ROLE1"],
+                    "fields": {"F1": "XL"},
+                    "guardians": [
+                        {"id": "G1", "firstName": "Ola", "profile": {"id": "P1"}}
+                    ],
+                }
+            ],
+        }
+    )
+
+    member = group.members[0]
+    guardian = member.guardians[0]
+    assert member.full_name == "Kari Nordmann"
+    assert member.date_of_birth == date(2015, 5, 17)
+    assert member.subgroup_uids == [group.subgroups[0].uid]
+    assert member.role_uids == [group.roles[0].uid]
+    assert member.custom_fields[group.field_defs[0].uid] == "XL"
+    assert member.profile is None
+    assert guardian.full_name == "Ola"
+    assert guardian.profile is not None
+    assert guardian.profile.uid == "P1"
+
+
+@pytest.mark.parametrize("value", ["2012-03-99", "", None])
+def test_member__invalid_date_of_birth(value: str | None) -> None:
+    member = Member.model_validate({"id": "M1", "dateOfBirth": value})
+
+    assert member.date_of_birth is None
+
+
+def test_member__address_with_missing_parts() -> None:
+    member = Member.model_validate({"id": "M1", "address": ["Street 1", None]})
+
+    assert member.address == ["Street 1", None]
+
+
+def test_error_does_not_show_the_contents() -> None:
+    with pytest.raises(ValueError, match="email") as exc_info:
+        Member.model_validate({"id": "M1", "email": ["kari@example.invalid"]})
+
+    assert "kari" not in str(exc_info.value)
+
+
+def test_comment__replies() -> None:
+    comment = Comment.model_validate(
+        {"id": "C1", "text": "Hi", "children": [{"id": "C2", "text": "Hello"}]}
+    )
+
+    assert comment.children[0].text == "Hello"
+
+
+def test_lineup__empty_position() -> None:
+    lineup = Lineup.model_validate(
+        {"id": "L1", "players": [{"x": 0.5, "y": 0.9}], "substitutes": []}
+    )
+
+    assert lineup.players[0].member_uid is None
+    assert lineup.players[0].name == ""
+    assert lineup.players[0].y == 0.9
+
+
+def test_transaction() -> None:
+    transaction = Transaction.model_validate(
+        {"id": "T1", "paidAt": "2026-12-01T10:00:00Z", "paidByName": "Kari Nordmann"}
+    )
+
+    assert transaction.paid_at == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    assert transaction.paid_by_name == "Kari Nordmann"
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        (Group(id="GID1", name="Team"), "Group(uid='GID1', name='Team')"),
+        (
+            Member.model_validate({"id": "M1", "firstName": "Kari"}),
+            "Member(uid='M1', name='Kari')",
+        ),
+        (
+            Match(id="E1", heading="Cup"),
+            "Match(uid='E1', heading='Cup', start_time=None)",
+        ),
+    ],
+)
+def test_str__is_short(item: Group | Member | Match, expected: str) -> None:
+    assert str(item) == expected

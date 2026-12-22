@@ -21,7 +21,13 @@ from spond import (
     TwoFactorRequired,
 )
 from spond.base import _SpondBase
-from spond.club import SpondClub
+from spond.club import SpondClub, Transaction
+from spond.comment import Comment
+from spond.event import Event
+from spond.group import Group
+from spond.lineup import Formation, Lineup
+from spond.post import Post
+from spond.profile import Profile
 from spond.spond import Spond
 
 if TYPE_CHECKING:
@@ -92,7 +98,7 @@ class TestEventMethods:
             },
             params={"includeComments": "true"},
         )
-        assert event == self.MOCK_EVENT
+        assert event == Event.model_validate(self.MOCK_EVENT)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -188,9 +194,8 @@ class TestEventMethods:
         events list (regression test for #239)."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        # Not consumed by `_get_entity()`, which now fetches events over HTTP.
-        # Retained as the decoy for the `result is not s.events` assertion below.
-        s.events = [{"id": "ID1", "heading": "Old"}]
+        # `update_event()` must not return this.
+        s.events = [Event.model_validate({"id": "ID1", "heading": "Old"})]
 
         # `update_event()` reads the current event before POSTing the update,
         # and that read is an HTTP GET against the singular endpoint.
@@ -203,7 +208,7 @@ class TestEventMethods:
         api_response = {
             "id": "ID1",
             "heading": "New",
-            "updated": "2026-05-14T13:00:00Z",
+            "updated": 1778763600000,
         }
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
             return_value=api_response
@@ -212,7 +217,7 @@ class TestEventMethods:
         result = await s.update_event(uid="ID1", updates={"heading": "New"})
         await s.clientsession.close()
 
-        assert result == api_response
+        assert result == Event.model_validate(api_response)
         # The cached events list should NOT be what we returned.
         assert result is not s.events
 
@@ -434,23 +439,31 @@ class TestEventMethods:
 
 
 class TestGroupMethods:
+    GROUP_WITH_GUARDIAN: JSONDict = {
+        "id": "GID1",
+        "members": [
+            {
+                "id": "M1",
+                "firstName": "Kari",
+                "lastName": "Nordmann",
+                "email": "kari@example.invalid",
+                "profile": {"id": "PROFILE1"},
+                "guardians": [{"id": "G1", "email": "ola@example.invalid"}],
+            }
+        ],
+    }
+
     @pytest.fixture
-    def mock_groups(self) -> list[JSONDict]:
+    def mock_groups(self) -> list[Group]:
         """Mock a minimal list of groups."""
         return [
-            {
-                "id": "ID1",
-                "name": "Group One",
-            },
-            {
-                "id": "ID2",
-                "name": "Group Two",
-            },
+            Group(id="ID1", name="Group One"),
+            Group(id="ID2", name="Group Two"),
         ]
 
     @pytest.mark.asyncio
     async def test_get_group__happy_path(
-        self, mock_groups: list[JSONDict], mock_token: str
+        self, mock_groups: list[Group], mock_token: str
     ) -> None:
         """Test that a valid `id` returns the matching group."""
 
@@ -460,14 +473,11 @@ class TestGroupMethods:
         g = await s.get_group("ID2")
         await s.clientsession.close()
 
-        assert g == {
-            "id": "ID2",
-            "name": "Group Two",
-        }
+        assert g.name == "Group Two"
 
     @pytest.mark.asyncio
     async def test_get_group__no_match_raises_exception(
-        self, mock_groups: list[JSONDict], mock_token: str
+        self, mock_groups: list[Group], mock_token: str
     ) -> None:
         """Test that a non-matched `id` raises GroupNotFoundError."""
 
@@ -482,7 +492,7 @@ class TestGroupMethods:
 
     @pytest.mark.asyncio
     async def test_get_group__blank_id_raises_exception(
-        self, mock_groups: list[JSONDict], mock_token: str
+        self, mock_groups: list[Group], mock_token: str
     ) -> None:
         """Test that a blank `id` raises GroupNotFoundError."""
 
@@ -525,8 +535,53 @@ class TestGroupMethods:
             with pytest.raises(PersonNotFoundError, match="Nobody"):
                 await s.get_person("Nobody")
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("identifier", "expected_uid"),
+        [
+            ("M1", "M1"),
+            ("kari@example.invalid", "M1"),
+            ("Kari Nordmann", "M1"),
+            ("PROFILE1", "M1"),
+            ("G1", "G1"),
+            ("ola@example.invalid", "G1"),
+        ],
+    )
+    async def test_get_person__finds_members_and_guardians(
+        self, identifier: str, expected_uid: str, mock_token: str
+    ) -> None:
+        async with Spond(MOCK_USERNAME, MOCK_PASSWORD) as s:
+            s.token = mock_token
+            s.groups = [Group.model_validate(self.GROUP_WITH_GUARDIAN)]
+
+            person = await s.get_person(identifier)
+
+        assert person.uid == expected_uid
+
+    @pytest.mark.asyncio
+    async def test_get_person__blank_identifier_matches_nobody(
+        self, mock_token: str
+    ) -> None:
+        async with Spond(MOCK_USERNAME, MOCK_PASSWORD) as s:
+            s.token = mock_token
+            s.groups = [Group.model_validate({"id": "GID1", "members": [{"id": "M1"}]})]
+
+            with pytest.raises(PersonNotFoundError):
+                await s.get_person("")
+
 
 class TestSendMessage:
+    @pytest.mark.asyncio
+    async def test_recipient_without_account_raises(self, mock_token: str) -> None:
+        member = {"id": "M1", "firstName": "Kari", "lastName": "Nordmann"}
+        async with Spond(MOCK_USERNAME, MOCK_PASSWORD) as s:
+            s.token = mock_token
+            s._auth = "MOCK_CHAT_AUTH"
+            s.groups = [Group.model_validate({"id": "GID1", "members": [member]})]
+
+            with pytest.raises(ValueError, match="Kari Nordmann has no Spond account"):
+                await s.send_message("Hi", user="M1", group_uid="GID1")
+
     """Tests for `Spond.send_message()` — covers the fixes in #238."""
 
     @pytest.mark.asyncio
@@ -733,7 +788,7 @@ class TestLineupMethods:
                 "Authorization": f"Bearer {mock_token}",
             },
         )
-        assert lineups == self.MOCK_LINEUPS
+        assert lineups == [Lineup.model_validate(x) for x in self.MOCK_LINEUPS]
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -777,8 +832,8 @@ class TestLineupMethods:
                 "Authorization": f"Bearer {mock_token}",
             },
         )
-        assert formations == self.MOCK_FORMATIONS
-        assert s.formations == self.MOCK_FORMATIONS
+        assert formations == [Formation.model_validate(x) for x in self.MOCK_FORMATIONS]
+        assert s.formations == formations
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -870,8 +925,8 @@ class TestPostMethods:
                 "includeComments": "true",
             },
         )
-        assert posts == self.MOCK_POSTS
-        assert s.posts == self.MOCK_POSTS
+        assert posts == [Post.model_validate(x) for x in self.MOCK_POSTS]
+        assert s.posts == posts
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -1052,7 +1107,7 @@ class TestCreateMethods:
             },
             headers=self.MOCK_HEADERS,
         )
-        assert result == {"id": "POST1"}
+        assert result == Post(id="POST1")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1100,7 +1155,7 @@ class TestCreateMethods:
             },
             headers=self.MOCK_HEADERS,
         )
-        assert result == {"id": "POST1"}
+        assert result == Post(id="POST1")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1133,7 +1188,7 @@ class TestCreateMethods:
             json={"text": "Hi", "notifications": {"mentions": []}},
             headers=self.MOCK_HEADERS,
         )
-        assert result == {"id": "C1", "text": "Hi"}
+        assert result == Comment(id="C1", text="Hi")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1142,7 +1197,7 @@ class TestCreateMethods:
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.profile = {"id": "PROFILE1"}
+        s.profile = Profile(id="PROFILE1")
         self._mock_post_response(mock_post, {"id": "EVENT1"})
 
         start = datetime(2026, 11, 16, 16, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -1160,7 +1215,7 @@ class TestCreateMethods:
             "groupMembers": [],
             "group": {"id": "GID1"},
         }
-        assert result == {"id": "EVENT1"}
+        assert result == Event(id="EVENT1")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -1170,8 +1225,8 @@ class TestCreateMethods:
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.profile = {"id": "PROFILE1"}
-        s.groups = [{"id": "GID1", "members": [{"id": "M1"}]}]
+        s.profile = Profile(id="PROFILE1")
+        s.groups = [Group.model_validate({"id": "GID1", "members": [{"id": "M1"}]})]
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(
             return_value=[{"id": "GID1", "members": [{"id": "M1"}, {"id": "M2"}]}]
         )
@@ -1207,7 +1262,7 @@ class TestCreateMethods:
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.profile = {"id": "PROFILE1"}
+        s.profile = Profile(id="PROFILE1")
         self._mock_post_response(mock_post, {"id": "EVENT1"})
 
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
@@ -1294,9 +1349,8 @@ class TestFailedRequests:
         s.token = mock_token
         s._auth = "MOCK_CHAT_AUTH"
         s._chat_url = "https://chat.example.invalid"
-        s.groups = [
-            {"id": "GID1", "members": [{"id": "M1", "profile": {"id": "PROFILE1"}}]}
-        ]
+        member = {"id": "M1", "profile": {"id": "PROFILE1"}}
+        s.groups = [Group.model_validate({"id": "GID1", "members": [member]})]
 
         with pytest.raises(SpondAPIError, match="401: Not authenticated"):
             await getattr(s, method)(**kwargs)
@@ -1345,7 +1399,8 @@ class TestFailedRequests:
 
 
 class TestClubTransactions:
-    CLUB_TRANSACTIONS: list[JSONDict] = [{"id": number} for number in range(60)]
+    CLUB_TRANSACTIONS: list[JSONDict] = [{"id": str(n)} for n in range(60)]
+    EXPECTED: list[Transaction] = [Transaction(id=str(n)) for n in range(60)]
 
     @pytest_asyncio.fixture
     async def club(
@@ -1367,20 +1422,20 @@ class TestClubTransactions:
 
     @pytest.mark.asyncio
     async def test_gets_all_pages(self, club: SpondClub) -> None:
-        assert await club.get_transactions("CLUB1") == self.CLUB_TRANSACTIONS
+        assert await club.get_transactions("CLUB1") == self.EXPECTED
 
     @pytest.mark.asyncio
     async def test_second_call_has_no_duplicates(self, club: SpondClub) -> None:
         await club.get_transactions("CLUB1")
 
-        assert await club.get_transactions("CLUB1") == self.CLUB_TRANSACTIONS
-        assert club.transactions == self.CLUB_TRANSACTIONS
+        assert await club.get_transactions("CLUB1") == self.EXPECTED
+        assert club.transactions == self.EXPECTED
 
     @pytest.mark.asyncio
     async def test_max_items_and_skip(self, club: SpondClub) -> None:
         result = await club.get_transactions("CLUB1", skip=10, max_items=20)
 
-        assert result == self.CLUB_TRANSACTIONS[10:35]
+        assert result == self.EXPECTED[10:35]
 
 
 class TestInviteToEvent:
@@ -1416,7 +1471,9 @@ class TestInviteToEvent:
     ) -> Spond:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        monkeypatch.setattr(s, "get_event", AsyncMock(return_value=mock_event))
+        monkeypatch.setattr(
+            s, "_fetch_event_by_uid", AsyncMock(return_value=mock_event)
+        )
         return s
 
     @staticmethod
@@ -1448,7 +1505,7 @@ class TestInviteToEvent:
                 "Authorization": f"Bearer {mock_token}",
             },
         )
-        assert result == {"id": "EVENT1"}
+        assert result == Event(id="EVENT1")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -2375,7 +2432,7 @@ class TestTokenReuse:
 
         event = await s.get_event("ID1")
 
-        assert event["id"] == "ID1"
+        assert event.uid == "ID1"
         mock_post.assert_not_called()
         assert (
             mock_get.call_args.kwargs["headers"]["Authorization"]
@@ -2527,7 +2584,7 @@ class TestAuthenticationDecoratorSession:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD, two_factor_code=provide)
         event = await s.get_event("ID1")
 
-        assert event["id"] == "ID1"
+        assert event.uid == "ID1"
         assert [call.args[0] for call in mock_post.call_args_list] == [
             f"{API}auth2/login",
             f"{API}auth2/2fa/verify",
@@ -2567,7 +2624,7 @@ class TestAuthenticationDecoratorSession:
         await s.login_2fa("123456")
         event = await s.get_event("ID1")
 
-        assert event["id"] == "ID1"
+        assert event.uid == "ID1"
         assert [call.args[0] for call in mock_post.call_args_list] == [
             f"{API}auth2/login",
             f"{API}auth2/2fa/verify",
