@@ -21,6 +21,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "mypy==2.4.0",
     "pdoc==16.0.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.3.0",
@@ -28,6 +29,20 @@ dev = [
     "ruff==0.17.8",
     # Pin exact versions of dependencies for CI reproducibility
 ]
+
+[tool.mypy]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["ics.*"]  # Used in `examples/ical.py`, but not a project dependency, so won't be installed
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["config"]  # Used in `examples/`, but not present by default
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 # Pinned explicitly: pytest-asyncio's default is currently unset and will
@@ -52,7 +67,7 @@ exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [
-    "ANN201",  # Missing return type annotation for public function
+    "ANN",  # flake8-annotations
     "E",  # pycodestyle
     "F",  # Pyflakes
     "I",  # isort
@@ -60,6 +75,8 @@ select = [
     "UP",  # pyupgrade
 ]
 ignore = [
+    "ANN002",  # Missing type annotation for `*args`
+    "ANN003",  # Missing type annotation for `**kwargs`
     "E501",  # Line too long: needs code refactors first
 ]
 
@@ -67,10 +84,6 @@ ignore = [
 # In example files:
 # - Don't try to sort imports as non-existent `config` module causes issues in CI
 "examples/*" = ["I001"]
-
-# In tests:
-# - Don't enforce type annotations for now
-"**/{tests}/*" = ["ANN"]
 
 [tool.uv]
 resolution = "lowest-direct"

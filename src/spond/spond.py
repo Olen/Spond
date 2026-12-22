@@ -64,9 +64,9 @@ class Spond(_SpondBase):
     import asyncio
     from spond import spond
 
-    async def main():
+    async def main() -> None:
         s = spond.Spond(username="me@example.invalid", password="secret")
-        groups = await s.get_groups() or []
+        groups = await s.get_groups()
         for g in groups:
             print(g["name"])
         await s.clientsession.close()
@@ -137,8 +137,8 @@ class Spond(_SpondBase):
             challenge_phone=challenge_phone,
             challenge_channel=challenge_channel,
         )
-        self._chat_url = None
-        self._auth = None
+        self._chat_url: str | None = None
+        self._auth: str | None = None
         self.groups: list[JSONDict] | None = None
         self.events: list[JSONDict] | None = None
         self.posts: list[JSONDict] | None = None
@@ -181,7 +181,7 @@ class Spond(_SpondBase):
             return self.profile
 
     @_SpondBase.require_authentication
-    async def get_groups(self) -> list[JSONDict] | None:
+    async def get_groups(self) -> list[JSONDict]:
         """Retrieve every group the authenticated user is a member of.
 
         Each group dict includes a `members` list, with each member dict
@@ -192,9 +192,9 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of groups, each represented as a dictionary. `None` if the
-            account has no groups at all.
+        list[JSONDict]
+            A list of groups, each represented as a dictionary. Empty if the
+            account has no groups.
         """
         url = f"{self.api_url}groups/"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
@@ -255,9 +255,8 @@ class Spond(_SpondBase):
         KeyError
             If no match is found across any group or guardian.
         """
-        if not self.groups:
-            await self.get_groups()
-        for group in self.groups:
+        groups = self.groups or await self.get_groups()
+        for group in groups:
             for member in group["members"]:
                 if self._match_person(member, user):
                     return member
@@ -300,7 +299,7 @@ class Spond(_SpondBase):
         group_id: str | None = None,
         max_posts: int = 20,
         include_comments: bool = True,
-    ) -> list[JSONDict] | None:
+    ) -> list[JSONDict]:
         """
         Retrieve posts from group walls.
 
@@ -322,8 +321,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of posts, each represented as a dictionary, or None if no
+        list[JSONDict]
+            A list of posts, each represented as a dictionary. Empty if no
             posts are available.
 
         Raises
@@ -445,7 +444,7 @@ class Spond(_SpondBase):
             return await r.json()
 
     @_SpondBase.require_authentication
-    async def get_messages(self, max_chats: int = 100) -> list[JSONDict] | None:
+    async def get_messages(self, max_chats: int = 100) -> list[JSONDict]:
         """Retrieve recent chats (one-to-one and group conversations).
 
         "Chats" here refers to the in-app direct/group messaging feature, not
@@ -462,8 +461,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of chat objects ordered by most recent activity. `None` if
+        list[JSONDict]
+            A list of chat objects ordered by most recent activity. Empty if
             the account has no chats.
         """
         if not self._auth:
@@ -471,7 +470,7 @@ class Spond(_SpondBase):
         url = f"{self._chat_url}/chats/"
         async with self.clientsession.get(
             url,
-            headers={"auth": self._auth},
+            headers={"auth": self._auth},  # type: ignore[arg-type]
             params={"max": str(max_chats)},
         ) as r:
             self.messages = await r.json()
@@ -500,7 +499,11 @@ class Spond(_SpondBase):
             await self._login_chat()
         url = f"{self._chat_url}/messages"
         data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        r = await self.clientsession.post(url, json=data, headers={"auth": self._auth})
+        r = await self.clientsession.post(
+            url,
+            json=data,
+            headers={"auth": self._auth},  # type: ignore[arg-type]
+        )
         return await r.json()
 
     @_SpondBase.require_authentication
@@ -573,7 +576,11 @@ class Spond(_SpondBase):
             "recipient": user_uid,
             "groupId": group_uid,
         }
-        r = await self.clientsession.post(url, json=data, headers={"auth": self._auth})
+        r = await self.clientsession.post(
+            url,
+            json=data,
+            headers={"auth": self._auth},  # type: ignore[arg-type]
+        )
         return await r.json()
 
     @_SpondBase.require_authentication
@@ -588,7 +595,7 @@ class Spond(_SpondBase):
         max_start: datetime | None = None,
         min_start: datetime | None = None,
         max_events: int = 100,
-    ) -> list[JSONDict] | None:
+    ) -> list[JSONDict]:
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
@@ -641,9 +648,9 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-             A list of events, each represented as a dictionary, or None if no events
-             are available.
+        list[JSONDict]
+            A list of events, each represented as a dictionary. Empty if no
+            events are available.
 
         Raises
         ------
@@ -917,8 +924,9 @@ class Spond(_SpondBase):
         uid : str
             UID of the event to update.
         updates : JSONDict
-            Mapping of keys to new values. Only keys present in
-            `_EVENT_TEMPLATE` are honoured. Example:
+            Mapping of keys to new values. Fields that are left out, or set
+            to `None`, keep their current value. Use an empty value such as
+            `""` or `[]` to clear a field. Example:
 
             ```python
             await s.update_event(uid, {"description": "New description"})
@@ -929,16 +937,30 @@ class Spond(_SpondBase):
         JSONDict
             The Spond API response from the POST — the updated event as
             persisted server-side.
+
+        Raises
+        ------
+        ValueError
+            Raised when `updates` has a key that can't be updated. Use
+            `invite_to_event()` to add recipients.
+        KeyError
+            Raised when no event with the given id is found.
         """
+        if "recipients" in updates:
+            raise ValueError("Use `invite_to_event()` to add recipients.")
+        unknown_keys = sorted(set(updates) - set(self._EVENT_TEMPLATE))
+        if unknown_keys:
+            raise ValueError(f"These keys can't be updated: {unknown_keys}")
+
         event = await self._get_entity(self._EVENT, uid)
         url = f"{self.api_url}sponds/{uid}"
 
         base_event = self._EVENT_TEMPLATE.copy()
         for key in base_event:
-            if event.get(key) is not None and not updates.get(key):
-                base_event[key] = event[key]
-            elif updates.get(key) is not None:
+            if updates.get(key) is not None:
                 base_event[key] = updates[key]
+            elif event.get(key) is not None:
+                base_event[key] = event[key]
 
         async with self.clientsession.post(
             url, json=base_event, headers=self.auth_headers
@@ -971,9 +993,19 @@ class Spond(_SpondBase):
             data = await s.get_event_attendance_xlsx(uid)
             pathlib.Path(f"{uid}.xlsx").write_bytes(data)
             ```
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/export"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.read()
 
     @_SpondBase.require_authentication
@@ -1103,9 +1135,7 @@ class Spond(_SpondBase):
         Events are fetched directly by uid. Groups are looked up in
         `self.groups`, triggering a fetch via `get_groups()` if the cache is
         empty, then linearly scanned for a matching `id`. Raises `KeyError`
-        cleanly (rather than `TypeError`) when the cache remains empty after
-        the fetch attempt — `get_groups()` may legitimately return `None` if
-        the account has no groups available.
+        when nothing matches, also when the account has no groups.
 
         Parameters
         ----------
@@ -1192,14 +1222,23 @@ class Spond(_SpondBase):
         Returns
         -------
         JSONDict
-             The response from the Spond server which is the updated member
-             data on success or an error message on failure.
+            The updated member data as returned by the Spond API.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
 
         url = f"{self.api_url}group/{group_id}/member"
         async with self.clientsession.post(
             url, json=member, headers=self.auth_headers
         ) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.json()
 
     @_SpondBase.require_authentication

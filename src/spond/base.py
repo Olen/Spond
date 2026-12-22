@@ -20,13 +20,14 @@ import functools
 import inspect
 import json
 from abc import ABC
-from collections.abc import Callable
-from typing import Any, ClassVar
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, ClassVar, Concatenate, ParamSpec, TypeVar
 
 import aiohttp
 
 from spond import (
     AuthenticationError,
+    JSONDict,
     LoginAttemptsExceeded,
     TwoFactorCodeProvider,
     TwoFactorRequired,
@@ -39,6 +40,10 @@ from spond import (
 _SAFE_LOGIN_ERROR_FIELDS = ("error", "errorKey", "errorCode", "message")
 _LOCKOUT_ERROR_KEY = "outOfLoginAttempts"
 _LOCKOUT_ERROR_CODE = 1002
+
+P = ParamSpec("P")
+ResultT = TypeVar("ResultT")
+ClientT = TypeVar("ClientT", bound="_SpondBase")
 
 
 class _SpondBase(ABC):
@@ -138,7 +143,7 @@ class _SpondBase(ABC):
             ) = restored
 
     @property
-    def auth_headers(self) -> dict:
+    def auth_headers(self) -> dict[str, str]:
         """Headers required for authenticated requests: JSON content-type plus
         a Bearer token from `self.token`."""
         return {
@@ -147,7 +152,9 @@ class _SpondBase(ABC):
         }
 
     @staticmethod
-    def require_authentication(func: Callable):
+    def require_authentication(
+        func: Callable[Concatenate[ClientT, P], Awaitable[ResultT]],
+    ) -> Callable[Concatenate[ClientT, P], Coroutine[Any, Any, ResultT]]:
         """Decorator that calls `self.login()` before invoking `func` if the
         client is not yet authenticated.
 
@@ -162,7 +169,7 @@ class _SpondBase(ABC):
         """
 
         @functools.wraps(func)
-        async def wrapper(self, *args, **kwargs):
+        async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
                 try:
                     await self.login()
@@ -495,7 +502,7 @@ class _SpondBase(ABC):
             return await _read_json_object(response)
 
     @staticmethod
-    def _access_token_from(login_result: dict) -> str | None:
+    def _access_token_from(login_result: JSONDict) -> str | None:
         """Return the bearer string, or None when the body has no access token."""
         access = login_result.get("accessToken")
         if isinstance(access, dict):
@@ -505,7 +512,7 @@ class _SpondBase(ABC):
         return None
 
     @classmethod
-    def _extract_access_token(cls, login_result: dict) -> str:
+    def _extract_access_token(cls, login_result: JSONDict) -> str:
         """Pull the access-token string out of a `/auth2/login` response.
 
         The response shape is

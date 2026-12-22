@@ -238,6 +238,9 @@ Generates a csv-file for each event between `from_date` and `to_date` with atten
 ### transactions.py
 Generates a csv-file for transactions / payments appeared in [Spond Club](https://www.spond.com/spond-club-overview/) > Finance > Payments.
 
+### update_member.py
+Changes the value of a custom field for one member of a group. Set `group_id` in `config.py` first.
+
 ### manual_test_functions.py
 Demonstrates most `get...()` methods.
 
@@ -279,6 +282,24 @@ The `--docformat numpy` flag parses NumPy-style `Parameters`, `Returns`, and
 one flat paragraph.
 
 ## Contributing
+
+The project uses [ruff](https://docs.astral.sh/ruff/) for formatting and linting.
+Contributors should run checks on contributed code: 
+
+```shell
+uv run ruff format
+uv run ruff check
+uv run ruff check --fix  # autofix where possible
+uv run mypy .
+```
+These checks are enforced on PRs.
+
+### Branches and releases
+
+- `main` has the current version. Most PRs should go there.
+- Branches named after a major version, such as `v2`, are for versions that are developed or maintained next to `main`.
+
+A new version is released when `version` in `pyproject.toml` is changed on one of these branches. Versions such as `1.3.0b1` are published as pre-releases, which `pip` only installs when asked to: `pip install --pre spond`.
 
 ### Keeping a PR up to date with `main`
 
