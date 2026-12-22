@@ -2,9 +2,18 @@
 
 ## 2.0.0b1
 
-### Breaking changes
+This is a beta. Install it with `pip install spond==2.0.0b1`.
 
-All code written for version 1 has to be changed. [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows how, step by step.
+Version 2 returns objects instead of dictionaries, and you change things with methods on the objects. **All code written for version 1 has to be changed.** [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows how, step by step. To stay on version 1, pin `spond<2`.
+
+```python
+async with spond.Spond(username, password) as s:
+    for event in await s.get_events():
+        if "Training" in event.heading and event.location is None:
+            await event.update(location=Location(feature="Sports hall"))
+```
+
+### Breaking changes
 
 - **Methods return objects instead of dictionaries**, so `event["heading"]` is now `event.heading`.
 - **Methods that change something are on the object itself**, so `s.update_event(uid, {"heading": "New"})` is now `event.update(heading="New")`.
@@ -23,6 +32,22 @@ All code written for version 1 has to be changed. [The migration guide](https://
 - **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
 - **`UnexpectedValueWarning`:** if Spond sends a value of another type than expected, that field is left empty, and you get this warning. The rest works as usual.
 - **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
+
+### Please help us test
+
+Spond has no public documentation of its API, so the types are based on what we have seen. If you get an `UnexpectedValueWarning` or a `ValidationError`, please [open an issue](https://github.com/Olen/Spond/issues) with the message. It only has the names of the fields, not their contents.
+
+We have not been able to test these with real people. Please tell us how it goes, also if it works:
+
+- `event.invite()` when someone is already invited. They should stay invited.
+- `event.change_response()`
+- `event.cancel(notify=True)`
+- `send_message()` and `chat.send()`
+- `SpondClub.get_transactions()`
+
+### Thanks
+
+Thanks to @elliot-100, whose [Spond-classes](https://github.com/elliot-100/Spond-classes) showed that this was a good idea.
 
 ## 1.3.0
 

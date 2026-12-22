@@ -12,7 +12,9 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 
 ## Install
 
-`pip install spond`
+Version 2 is in beta. Install it with `pip install spond==2.0.0b1`.
+
+`pip install spond` gives you version 1 until 2.0 is released.
 
 ### Requirements
 
