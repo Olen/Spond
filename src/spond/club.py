@@ -115,7 +115,6 @@ class SpondClub(_SpondBase):
         """Not supported by the club API."""
         raise NotImplementedError(self._NOT_SUPPORTED)
 
-    @_SpondBase.require_authentication
     async def get_transactions(
         self, club_uid: str, skip: int | None = None, max_items: int = 100
     ) -> list[Transaction]:
@@ -153,12 +152,14 @@ class SpondClub(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}transactions"
-        headers = {**self.auth_headers, "X-Spond-Clubid": club_uid}
+        club_header = {"X-Spond-Clubid": club_uid}
         transactions: list[Transaction] = []
 
         while len(transactions) < max_items:
             params = None if skip is None else {"skip": skip}
-            async with self._request("get", url, headers=headers, params=params) as r:
+            async with self._request(
+                "get", url, extra_headers=club_header, params=params
+            ) as r:
                 page = await r.json()
             if not page:
                 break

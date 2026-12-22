@@ -150,7 +150,7 @@ class TestMember:
     ) -> None:
         api.reply("post", "group/GID1/member", {**MEMBER, "firstName": "Kaja"})
         await member.update(first_name="Kaja")
-        client._auth, client._chat_url = "CHAT_AUTH", CHAT_URL
+        client._chat_auth, client._chat_url = "CHAT_AUTH", CHAT_URL
         api.reply("post", f"{CHAT_URL}/messages", {})
 
         await member.guardians[0].send_message("Hi")
@@ -188,7 +188,7 @@ class TestMessages:
 
     @pytest.mark.asyncio
     async def test_send_in_chat(self, api: FakeApi, client: Spond) -> None:
-        client._auth, client._chat_url = "CHAT_AUTH", CHAT_URL
+        client._chat_auth, client._chat_url = "CHAT_AUTH", CHAT_URL
         api.reply("get", f"{CHAT_URL}/chats/", [{"id": "CHAT1"}])
         api.reply("post", f"{CHAT_URL}/messages", {})
 
@@ -205,7 +205,7 @@ class TestMessages:
     async def test_refused_message_raises(
         self, api: FakeApi, client: Spond, member: Member
     ) -> None:
-        client._auth, client._chat_url = "CHAT_AUTH", CHAT_URL
+        client._chat_auth, client._chat_url = "CHAT_AUTH", CHAT_URL
         api.reply("post", f"{CHAT_URL}/messages", {"message": "Not allowed"}, 403)
 
         with pytest.raises(SpondAPIError, match="403"):

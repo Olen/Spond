@@ -37,7 +37,7 @@ class Chat(ConnectedModel):
     """Empty for some chats, for example with one person."""
     type: str = ""
     group_uid: str | None = Field(default=None, alias="groupId")
-    participants: list[str] = Field(default_factory=list)
+    participant_uids: list[str] = Field(default_factory=list, alias="participants")
     """The `uid`s of the participants' accounts, as in `Person.profile`."""
     newest_timestamp: datetime | None = None
     unread: bool = False

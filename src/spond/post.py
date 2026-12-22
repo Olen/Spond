@@ -87,3 +87,8 @@ class Post(SaveableModel):
         url = client._url("posts", self.uid)
         async with client._request("put", url, json=changes) as r:
             return await r.json()
+
+
+def post_from_api(data: JSONDict, client: Spond) -> Post:
+    """Return a `Post` that can be changed."""
+    return Post.model_validate(data)._connect(client)

@@ -61,3 +61,33 @@ async def test_url__rejects_ids_that_change_the_address(
 ) -> None:
     with pytest.raises(ValueError, match="not a valid id"):
         client._url("sponds", uid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("polls", "post_type"), [(False, "PLAIN"), (True, "POLL")])
+async def test_get_posts__type(
+    polls: bool, post_type: str, api: FakeApi, client: Spond
+) -> None:
+    api.reply("get", "posts/", [{"id": "POST1", "type": post_type}])
+
+    posts = await client.get_posts(polls=polls)
+
+    assert api.requests[0].params is not None
+    assert api.requests[0].params["type"] == post_type
+    assert posts[0].type == post_type
+
+
+@pytest.mark.asyncio
+async def test_chat__does_not_get_the_access_token(api: FakeApi, client: Spond) -> None:
+    api.reply("post", "chat", {"url": "https://chat.example", "auth": "CHAT_AUTH"})
+    api.reply("get", "https://chat.example/chats/", [])
+
+    await client.get_messages()
+    await client.get_messages()
+
+    assert [r.path for r in api.requests] == [
+        "chat",
+        "https://chat.example/chats/",
+        "https://chat.example/chats/",
+    ]
+    assert api.requests[1].headers == {"auth": "CHAT_AUTH"}

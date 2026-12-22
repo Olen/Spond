@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from spond.chat import Chat
 from spond.club import Transaction
 from spond.comment import Comment
 from spond.event import Event, Match
@@ -60,6 +61,39 @@ def test_match() -> None:
     assert match.match_info.opponent_name == "Rivals"
     assert match.match_info.team_score == 3
     assert match.match_info.opponent_score is None
+
+
+def test_in__raises_instead_of_always_being_false() -> None:
+    with pytest.raises(TypeError, match="Use attributes"):
+        assert "location" in Event.model_validate(EVENT)
+
+
+def test_event__group_uid() -> None:
+    event = Event.model_validate({"id": "E1", "recipients": {"group": {"id": "GID1"}}})
+
+    assert event.group_uid == "GID1"
+    assert Event.model_validate({"id": "E1"}).group_uid is None
+
+
+def test_chat__with_message() -> None:
+    chat = Chat.model_validate(
+        {
+            "id": "CHAT1",
+            "participants": ["PROFILE1"],
+            "message": {
+                "chatId": "CHAT1",
+                "msgNum": 7,
+                "user": "PROFILE1",
+                "text": "Hi",
+            },
+        }
+    )
+
+    assert chat.participant_uids == ["PROFILE1"]
+    assert chat.message is not None
+    assert chat.message.number == 7
+    assert chat.message.user_uid == "PROFILE1"
+    assert chat.message.text == "Hi"
 
 
 def test_equal_when_the_contents_are_equal() -> None:

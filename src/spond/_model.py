@@ -29,6 +29,10 @@ class SpondModel(BaseModel):
         hide_input_in_errors=True,  # Keeps personal details out of logs.
     )
 
+    def __contains__(self, name: object) -> bool:
+        # Without this, `"location" in event` would always be False.
+        raise TypeError("Use attributes, such as `event.location is not None`.")
+
     def __eq__(self, other: object) -> bool:
         # Pydantic would also compare private attributes, such as the client.
         if not isinstance(other, SpondModel):

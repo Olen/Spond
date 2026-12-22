@@ -96,6 +96,18 @@ class TestSave:
         assert event.description == "Changed by others"
 
     @pytest.mark.asyncio
+    async def test_does_not_add_empty_fields_to_the_dictionary(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        reply = reply_to_save(heading="Match")
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(heading="Match")
+
+        dumped = event.model_dump(mode="json", exclude_unset=True)
+        assert dumped == {**EVENT, "heading": "Match"}
+
+    @pytest.mark.asyncio
     async def test_sends_nothing_without_changes(
         self, api: FakeApi, event: Event
     ) -> None:

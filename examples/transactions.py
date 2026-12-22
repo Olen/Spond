@@ -34,7 +34,8 @@ async def main() -> None:
     EXPORT_DIRPATH.mkdir(exist_ok=True)
     csv_filepath = EXPORT_DIRPATH / "transactions.csv"
     rows = [t.model_dump(mode="json", exclude_unset=True) for t in transactions]
-    header = rows[0].keys()
+    # Spond leaves out empty fields, so the rows can have different fields.
+    header = list(dict.fromkeys(name for row in rows for name in row))
 
     with csv_filepath.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=header)
@@ -44,6 +45,4 @@ async def main() -> None:
     print(f"Collected {len(transactions)} transactions. Written to {csv_filepath}")
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
 asyncio.run(main())

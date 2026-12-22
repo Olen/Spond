@@ -30,35 +30,18 @@ from spond.profile import Profile
 from spond.spond import Spond
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator
 
     from spond import JSONDict
 
 
 MOCK_USERNAME, MOCK_PASSWORD = "MOCK_USERNAME", "MOCK_PASSWORD"
 MOCK_TOKEN = "MOCK_TOKEN"
-MOCK_PAYLOAD = {"accepted": "false", "declineMessage": "sick cannot make it"}
-
-
-# Mock the `require_authentication` decorator to bypass authentication
-def mock_require_authentication(func: Callable) -> Callable:
-    async def wrapper(*args, **kwargs) -> Callable:
-        return await func(*args, **kwargs)
-
-    return wrapper
-
-
-_SpondBase.require_authentication = mock_require_authentication(Spond.get_event)  # type: ignore[method-assign]
 
 
 @pytest.fixture
 def mock_token() -> str:
     return MOCK_TOKEN
-
-
-@pytest.fixture
-def mock_payload() -> JSONDict:
-    return MOCK_PAYLOAD
 
 
 class TestEventMethods:
@@ -141,7 +124,7 @@ class TestEventMethods:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("uid", ["", None])
     @patch("aiohttp.ClientSession.get")
-    async def test_get_event__blank_id_raises_keyerror(
+    async def test_get_event__blank_id_raises(
         self, mock_get: MagicMock, uid: str, mock_token: str
     ) -> None:
         """A blank `uid` would request the list endpoint `sponds/`, so it is
@@ -700,7 +683,8 @@ class TestCreateMethods:
             "groupMembers": [],
             "group": {"id": "GID1"},
         }
-        assert result == Event(id="EVENT1")
+        assert result.uid == "EVENT1"
+        assert result.group_uid == "GID1"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -1029,42 +1013,6 @@ class TestClubLogin:
         message = str(exc_info.value)
         assert "TWO_FA_CHALLENGE_TOKEN_VALUE" not in message
         assert "twoFactorRequired" in message
-
-
-class TestRequireAuthenticationDecorator:
-    """The `require_authentication` decorator must preserve the wrapped
-    method's metadata (signature, docstring, name) so `inspect`-based
-    tools — pdoc, IDE help, tab completion — see the real method
-    rather than the wrapper's `(*args, **kwargs)` shim.
-    """
-
-    def test_decorator_preserves_signature(self) -> None:
-        """Decorated methods must expose their real parameter list."""
-        import inspect
-
-        # `get_posts` is decorated and has a distinctive signature
-        params = list(inspect.signature(Spond.get_posts).parameters)
-        assert params == [
-            "self",
-            "group_uid",
-            "max_posts",
-            "include_comments",
-            "max_timestamp",
-            "prev_uid",
-        ]
-
-    def test_decorator_preserves_docstring(self) -> None:
-        """Decorated methods must expose their own docstring, not the
-        wrapper's."""
-        import inspect
-
-        doc = inspect.getdoc(Spond.get_profile) or ""
-        # Wrapper docstring would start with 'Decorator that...' if leaked.
-        assert "Retrieve the authenticated user's profile." in doc
-
-    def test_decorator_preserves_name(self) -> None:
-        """`__name__` must be the method's, not 'wrapper'."""
-        assert Spond.get_events.__name__ == "get_events"
 
 
 API = "https://api.spond.com/core/v1/"
@@ -1847,7 +1795,7 @@ class TestTokenReuse:
         mock_post.assert_called_once()
 
 
-class TestAuthenticationDecoratorSession:
+class TestLoginOnFirstRequest:
     """The client can be used again after a failed login, but not in a lockout."""
 
     @pytest.mark.asyncio

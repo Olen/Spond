@@ -112,7 +112,8 @@ class Event(SaveableModel):
     responses: Responses = Field(default_factory=Responses, frozen=True)
     """Change it with `invite()` and `change_response()`."""
     recipients: JSONDict = Field(default_factory=dict, frozen=True)
-    """The group the event belongs to. See `responses` for who is invited."""
+    """The group and its members, as a dictionary with Spond's own names. See
+    `responses` for who is invited."""
     owners: list[Owner] = Field(default_factory=list)
     creator_uid: str | None = Field(default=None, alias="creatorId", frozen=True)
     behalf_of_uids: list[str] = Field(
@@ -151,6 +152,11 @@ class Event(SaveableModel):
     updated: int | None = Field(default=None, frozen=True)
 
     @property
+    def group_uid(self) -> str | None:
+        """The `uid` of the group the event belongs to."""
+        return self.recipients.get("group", {}).get("id")
+
+    @property
     def url(self) -> str:
         """Address of the event in the web client."""
         return f"https://spond.com/client/sponds/{self.uid}/"
@@ -162,12 +168,17 @@ class Event(SaveableModel):
         )
 
     async def refresh(self) -> None:
-        """Fetch the event again. Changes that are not saved are lost."""
-        client = self._connected_client
-        current = await client.get_event(self.uid)
-        for name in type(self).model_fields:
-            self._set(name, getattr(current, name))
-        self.__pydantic_extra__ = current.__pydantic_extra__
+        """Fetch the event again. Changes that are not saved are lost.
+
+        Raises
+        ------
+        EventNotFoundError
+            The event no longer exists.
+        SpondAPIError
+            The request failed.
+        """
+        current = await self._connected_client.get_event(self.uid)
+        self._take_over(current, keep=set())
         self._saved = current._saved
 
     async def invite(
@@ -197,7 +208,9 @@ class Event(SaveableModel):
         SpondAPIError
             The request failed.
         """
-        if invite_all == (member_uids is not None):
+        if invite_all and member_uids is not None:
+            raise ValueError("Use either `member_uids` or `invite_all`, not both.")
+        if not invite_all and member_uids is None:
             raise ValueError("Use either `member_uids` or `invite_all`.")
 
         client = self._connected_client
@@ -291,11 +304,6 @@ class Event(SaveableModel):
             pass
         self._set("cancelled", True)
         self._set("cancelled_reason", reason or None)
-        self._saved = {
-            **self._saved,
-            "cancelled": True,
-            "cancelled_reason": reason or None,
-        }
 
     async def get_attendance_xlsx(self) -> bytes:
         """Return Spond's own Excel report of the attendance.
@@ -306,6 +314,11 @@ class Event(SaveableModel):
         ```python
         Path("attendance.xlsx").write_bytes(await event.get_attendance_xlsx())
         ```
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("sponds", self.uid, "export")
@@ -347,6 +360,11 @@ class Match(Event):
 
         A match can have several. They are made in the Spond app, and only the
         event's hosts and the group's administrators can see them.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("sponds", self.uid, "lineups")

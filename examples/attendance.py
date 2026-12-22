@@ -92,6 +92,4 @@ def _sanitise_filename(input_str: str) -> str:
     return re.sub(r"(?u)[^-\w.]", "", output_str)
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
 asyncio.run(main())

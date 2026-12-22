@@ -114,7 +114,7 @@ class Member(Person, SaveableModel):
         self._connect(client)
         self._group_uid = group_uid
         for guardian in self.guardians:
-            guardian._client = client
+            guardian._connect(client)
             guardian._group_uid = group_uid
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:

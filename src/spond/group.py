@@ -93,6 +93,11 @@ class Group(ConnectedModel):
         ```python
         Path("members.xlsx").write_bytes(await group.get_members_xlsx())
         ```
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("group", self.uid, "exportMembers")
@@ -102,8 +107,7 @@ class Group(ConnectedModel):
 
 def group_from_api(data: JSONDict, client: Spond) -> Group:
     """Return a `Group`, with members that can be changed."""
-    group = Group.model_validate(data)
-    group._client = client
+    group = Group.model_validate(data)._connect(client)
     for member in group.members:
         member._connect_to_group(client, group.uid)
     return group
