@@ -114,7 +114,10 @@ class _SpondBase(ABC):
         return self
 
     async def __aexit__(self, *exc_info: object) -> None:
-        """Close the session."""
+        """Stop a login that is still running, and close the session."""
+        if self._login_task is not None:
+            self._login_task.cancel()
+            await asyncio.wait([self._login_task])
         await self.clientsession.close()
 
     @property
