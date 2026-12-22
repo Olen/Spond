@@ -39,7 +39,11 @@ except ValueError as e:
     ...
 ```
 
-Failed logins still raise `AuthenticationError`.
+#### Failed logins
+
+- A refused login still raises `AuthenticationError`, but a server error during login now raises `ValueError` with the status.
+- **The session stays open after a failed login**, so the client can be used again. Before, it was closed for you. Always close it yourself with `await s.clientsession.close()`, for example in a `finally` block.
+- If your code ignores login errors and keeps calling, each call now tries to log in again. Too many attempts can lock the account, so stop when you get an `AuthenticationError`.
 
 #### `update_event()`
 
@@ -55,6 +59,10 @@ Failed logins still raise `AuthenticationError`.
 #### `get_event()`
 
 - **It always fetches the event from Spond.** Before, it looked in `s.events`, and fetched the first 100 events if that was empty. It now finds all events you have access to, and always the current version, but every call sends a request. It no longer fills `s.events`, and neither does `update_event()`.
+
+#### `SpondClub.get_transactions()`
+
+- Each call returns only the transactions it fetched, and replaces `sc.transactions`. Before, they were added to the ones from earlier calls, so calling it twice gave duplicates.
 
 #### `AuthenticationError`
 
@@ -77,6 +85,7 @@ The package now has type hints that tools such as `mypy` use, so they may report
 ### Fixed
 
 - `SpondClub` can log in again.
+- The message in `AuthenticationError` no longer includes tokens or phone numbers.
 
 ### Please help us test
 
