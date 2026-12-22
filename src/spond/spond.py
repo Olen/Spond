@@ -157,8 +157,8 @@ class Spond(_SpondBase):
         client.
         """
         api_chat_url = f"{self.api_url}chat"
-        r = await self.clientsession.post(api_chat_url, headers=self.auth_headers)
-        result = await r.json()
+        async with self._request("post", api_chat_url) as r:
+            result = await r.json()
         self._chat_url = result["url"]
         self._auth = result["auth"]
 
@@ -174,9 +174,14 @@ class Spond(_SpondBase):
         -------
         JSONDict
             The profile object as returned by the Spond API.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self._API_BASE_URL}profile"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+        async with self._request("get", url) as r:
             self.profile = await r.json()
             return self.profile
 
@@ -195,9 +200,14 @@ class Spond(_SpondBase):
         list[JSONDict]
             A list of groups, each represented as a dictionary. Empty if the
             account has no groups.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}groups/"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+        async with self._request("get", url) as r:
             self.groups = await r.json()
             return self.groups
 
@@ -339,14 +349,7 @@ class Spond(_SpondBase):
         if group_id:
             params["groupId"] = group_id
 
-        async with self.clientsession.get(
-            url, headers=self.auth_headers, params=params
-        ) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url, params=params) as r:
             self.posts = await r.json()
             return self.posts
 
@@ -433,14 +436,7 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        async with self.clientsession.post(
-            url, json=data, headers=self.auth_headers
-        ) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("post", url, json=data) as r:
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -464,13 +460,19 @@ class Spond(_SpondBase):
         list[JSONDict]
             A list of chat objects ordered by most recent activity. Empty if
             the account has no chats.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         if not self._auth:
             await self._login_chat()
         url = f"{self._chat_url}/chats/"
-        async with self.clientsession.get(
+        async with self._request(
+            "get",
             url,
-            headers={"auth": self._auth},  # type: ignore[arg-type]
+            headers={"auth": self._auth},  # type: ignore[dict-item]
             params={"max": str(max_chats)},
         ) as r:
             self.messages = await r.json()
@@ -499,12 +501,13 @@ class Spond(_SpondBase):
             await self._login_chat()
         url = f"{self._chat_url}/messages"
         data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        r = await self.clientsession.post(
+        async with self._request(
+            "post",
             url,
             json=data,
-            headers={"auth": self._auth},  # type: ignore[arg-type]
-        )
-        return await r.json()
+            headers={"auth": self._auth},  # type: ignore[dict-item]
+        ) as r:
+            return await r.json()
 
     @_SpondBase.require_authentication
     async def send_message(
@@ -550,7 +553,8 @@ class Spond(_SpondBase):
         ------
         ValueError
             Neither `chat_id` nor both of `user`/`group_uid` were supplied —
-            the call has no way to identify the target chat.
+            the call has no way to identify the target chat — or the request
+            to the API failed.
         KeyError
             `user` was given but doesn't match any member or guardian in any
             of the authenticated user's groups (propagated from
@@ -576,12 +580,13 @@ class Spond(_SpondBase):
             "recipient": user_uid,
             "groupId": group_uid,
         }
-        r = await self.clientsession.post(
+        async with self._request(
+            "post",
             url,
             json=data,
-            headers={"auth": self._auth},  # type: ignore[arg-type]
-        )
-        return await r.json()
+            headers={"auth": self._auth},  # type: ignore[dict-item]
+        ) as r:
+            return await r.json()
 
     @_SpondBase.require_authentication
     async def get_events(
@@ -679,14 +684,7 @@ class Spond(_SpondBase):
         if include_hidden:
             params["includeHidden"] = "true"
 
-        async with self.clientsession.get(
-            url, headers=self.auth_headers, params=params
-        ) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url, params=params) as r:
             self.events = await r.json()
             return self.events
 
@@ -941,8 +939,9 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `updates` has a key that can't be updated. Use
-            `invite_to_event()` to add recipients.
+            Raised when `updates` has a key that can't be updated, or when
+            the request to the API fails. Use `invite_to_event()` to add
+            recipients.
         KeyError
             Raised when no event with the given id is found.
         """
@@ -962,9 +961,7 @@ class Spond(_SpondBase):
             elif event.get(key) is not None:
                 base_event[key] = event[key]
 
-        async with self.clientsession.post(
-            url, json=base_event, headers=self.auth_headers
-        ) as r:
+        async with self._request("post", url, json=base_event) as r:
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -1000,12 +997,7 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/export"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url) as r:
             return await r.read()
 
     @_SpondBase.require_authentication
@@ -1052,12 +1044,7 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/lineups"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url) as r:
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -1084,12 +1071,7 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}lineups/formations"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url) as r:
             self.formations = await r.json()
             return self.formations
 
@@ -1121,11 +1103,14 @@ class Spond(_SpondBase):
         JSONDict
             The event's `responses` object with the updated id lists
             (`acceptedIds`, `declinedIds`, `unansweredIds`, etc.).
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/responses/{user}"
-        async with self.clientsession.put(
-            url, headers=self.auth_headers, json=payload
-        ) as r:
+        async with self._request("put", url, json=payload) as r:
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -1196,11 +1181,7 @@ class Spond(_SpondBase):
         ) as r:
             if r.status == 404:
                 raise KeyError(f"No event with id='{uid}'.")
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+            await self._raise_if_failed(r)
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -1231,14 +1212,7 @@ class Spond(_SpondBase):
         """
 
         url = f"{self.api_url}group/{group_id}/member"
-        async with self.clientsession.post(
-            url, json=member, headers=self.auth_headers
-        ) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("post", url, json=member) as r:
             return await r.json()
 
     @_SpondBase.require_authentication
@@ -1263,10 +1237,5 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}group/{group_id}/exportMembers"
-        async with self.clientsession.get(url, headers=self.auth_headers) as r:
-            if not r.ok:
-                error_details = await r.text()
-                raise ValueError(
-                    f"Request failed with status {r.status}: {error_details}"
-                )
+        async with self._request("get", url) as r:
             return await r.read()

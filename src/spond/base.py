@@ -20,8 +20,9 @@ import functools
 import inspect
 import json
 from abc import ABC
-from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, ClassVar, Concatenate, ParamSpec, TypeVar
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
+from typing import Any, ClassVar, Concatenate, Literal, ParamSpec, TypeVar
 
 import aiohttp
 
@@ -185,6 +186,34 @@ class _SpondBase(ABC):
             return await func(self, *args, **kwargs)
 
         return wrapper
+
+    @asynccontextmanager
+    async def _request(
+        self,
+        method: Literal["get", "post", "put"],
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> AsyncIterator[aiohttp.ClientResponse]:
+        """Send a request with `auth_headers`, unless other `headers` are given.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        send = getattr(self.clientsession, method)
+        async with send(url, headers=headers or self.auth_headers, **kwargs) as r:
+            await self._raise_if_failed(r)
+            yield r
+
+    @staticmethod
+    async def _raise_if_failed(r: aiohttp.ClientResponse) -> None:
+        """Raise `ValueError` with the status and body of a failed response."""
+        if not r.ok:
+            error_details = await r.text()
+            raise ValueError(f"Request failed with status {r.status}: {error_details}")
 
     async def login(self) -> None:
         """Authenticate against the Spond API and store the access token.
