@@ -80,11 +80,12 @@ class SaveableModel(ConnectedModel):
             Spond accepted the request, but ignored some of the changes.
         """
         client = self._connected_client
-        contents = self._contents()
-        changes = self._changes(contents)
+        changes = self._changes()
         if not changes:
             return
 
+        saved_before = self._saved
+        sent = self.model_dump(mode="json")
         reply = await self._send_changes(client, changes)
         refreshed = type(self).from_api(reply)
         saved = refreshed._contents()
@@ -92,12 +93,12 @@ class SaveableModel(ConnectedModel):
         ignored = [
             self._python_name(name)
             for name, value in changes.items()
-            if _is_ignored(value, self._saved.get(name), saved.get(name))
+            if _is_ignored(value, saved_before.get(name), saved.get(name))
         ]
         changed_during_save = [
             self._python_name(name)
-            for name, value in self._contents().items()
-            if value != contents.get(name)
+            for name, value in self.model_dump(mode="json").items()
+            if value != sent.get(name)
         ]
         missing = self._KEPT_ON_SAVE - refreshed.model_fields_set
 
@@ -120,9 +121,11 @@ class SaveableModel(ConnectedModel):
         if unknown:
             raise ValueError(f"{type(self).__name__} has no fields called {unknown}")
         # Tried on a copy first, so that an invalid value leaves this object as it was.
-        for target in (self.model_copy(), self):
-            for name, value in fields.items():
-                setattr(target, name, value)
+        checked = self.model_copy()
+        for name, value in fields.items():
+            setattr(checked, name, value)
+        for name in fields:
+            setattr(self, name, getattr(checked, name))
         await self.save()
 
     @abstractmethod
@@ -135,12 +138,12 @@ class SaveableModel(ConnectedModel):
         read_only = {name for name, field in fields.items() if field.frozen}
         return self.model_dump(mode="json", exclude=read_only)
 
-    def _changes(self, contents: JSONDict) -> JSONDict:
-        """Return the parts of `contents` that differ from what Spond has."""
+    def _changes(self) -> JSONDict:
+        """Return the contents that differ from what Spond has."""
         # Leaves out empty defaults inside fields, such as `location.country`.
         without_defaults = self.model_dump(mode="json", exclude_unset=True)
         changes = {}
-        for name, value in contents.items():
+        for name, value in self._contents().items():
             if value == self._saved.get(name):
                 continue
             if name in without_defaults:
@@ -183,6 +186,8 @@ def _is_ignored(sent: Any, before: Any, after: Any) -> bool:  # noqa: ANN401
     """Return whether Spond kept the old value, or a part of it."""
     if after == before:
         return True
+    if before is None:
+        before = {}
     if not (
         isinstance(sent, dict) and isinstance(before, dict) and isinstance(after, dict)
     ):

@@ -10,7 +10,7 @@ import pytest
 from spond.chat import Chat
 from spond.club import Transaction
 from spond.comment import Comment
-from spond.event import Event, Match
+from spond.event import Event, Match, Responses
 from spond.group import Group
 from spond.lineup import Lineup
 from spond.person import Member
@@ -215,6 +215,22 @@ def test_repr__does_not_show_personal_details() -> None:
     )
 
     assert repr([member]) == "[Member(uid='M1', name='Kari')]"
+
+
+def test_repr__does_not_show_decline_messages() -> None:
+    responses = Responses.model_validate(
+        {"declinedIds": ["M1"], "declineMessages": {"M1": {"message": "Sick"}}}
+    )
+
+    assert "declined=1" in repr(responses)
+    assert "Sick" not in repr(responses)
+
+
+def test_time__ignores_less_than_a_millisecond() -> None:
+    time = datetime(2027, 1, 20, 18, 0, 0, 500, tzinfo=UTC)
+    dumped = Event(id="E1", startTimestamp=time).model_dump(mode="json")
+
+    assert dumped["startTimestamp"] == "2027-01-20T18:00:00Z"
 
 
 def test_time__uses_the_same_format_as_spond() -> None:

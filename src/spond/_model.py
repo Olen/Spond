@@ -88,7 +88,7 @@ LenientDate = Annotated[date | None, WrapValidator(_validate_date)]
 def _format_time(value: datetime) -> str:
     """Return the time as Spond writes it, for example `2026-12-01T10:00:00Z`."""
     utc = value.astimezone(UTC)
-    precision = "milliseconds" if utc.microsecond else "seconds"
+    precision = "milliseconds" if utc.microsecond >= 1000 else "seconds"
     return utc.isoformat(timespec=precision).replace("+00:00", "Z")
 
 

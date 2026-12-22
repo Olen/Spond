@@ -59,6 +59,15 @@ class Responses(SpondModel):
     decline_messages: JSONDict = Field(default_factory=dict)
     """Reasons for declining. The keys are the `uid`s of members."""
 
+    def __str__(self) -> str:
+        return (
+            f"Responses(accepted={len(self.accepted_uids)}, "
+            f"declined={len(self.declined_uids)}, "
+            f"unanswered={len(self.unanswered_uids)}, "
+            f"waiting_list={len(self.waiting_list_uids)}, "
+            f"unconfirmed={len(self.unconfirmed_uids)})"
+        )
+
     @property
     def all_uids(self) -> list[str]:
         """Everyone who is invited, whatever they have answered."""

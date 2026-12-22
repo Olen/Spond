@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import pickle
 from datetime import UTC, datetime, timedelta, timezone
@@ -316,6 +317,57 @@ class TestSave:
         api.reply("post", "sponds/E1", reply_to_save(heading="Match", description=new))
         await event.save()
         assert api.requests[0].json == {"description": new}
+
+    @pytest.mark.asyncio
+    async def test_overlapping_saves_of_the_same_change(
+        self, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def slow_reply(client: Spond, changes: JSONDict) -> JSONDict:
+            await asyncio.sleep(0)
+            return reply_to_save(heading="Match")
+
+        monkeypatch.setattr(Event, "_send_changes", staticmethod(slow_reply))
+        event.heading = "Match"
+
+        await asyncio.gather(event.save(), event.save())
+
+        assert event.heading == "Match"
+
+    @pytest.mark.asyncio
+    async def test_responses_changed_during_a_save_are_kept(
+        self, api: FakeApi, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        api.reply("put", "sponds/E1/responses/M2", {"acceptedIds": ["M1", "M2"]})
+
+        async def answer_during_save(client: Spond, changes: JSONDict) -> JSONDict:
+            await event.change_response("M2", accepted=True)
+            return reply_to_save(heading="Match")
+
+        monkeypatch.setattr(Event, "_send_changes", staticmethod(answer_during_save))
+        await event.update(heading="Match")
+
+        assert event.responses.accepted_uids == ["M1", "M2"]
+
+    @pytest.mark.asyncio
+    async def test_ignored_part_of_a_new_field_raises(
+        self, api: FakeApi, client: Spond
+    ) -> None:
+        event = event_from_api({"id": "E1"}, client)
+        api.reply("post", "sponds/E1", {"id": "E1", "location": {"address": "Street"}})
+
+        with pytest.raises(ChangesNotSavedError, match="location"):
+            await event.update(location=Location(feature="Arena", address="Street"))
+
+        assert event.location is not None
+        assert event.location.feature == "Arena"
+
+    @pytest.mark.asyncio
+    async def test_update_with_an_iterator(self, api: FakeApi, event: Event) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(attachments=["FILE"]))
+
+        await event.update(attachments=iter(["FILE"]))
+
+        assert api.requests[0].json == {"attachments": ["FILE"]}
 
     @pytest.mark.asyncio
     async def test_takes_over_new_responses(self, api: FakeApi, event: Event) -> None:
