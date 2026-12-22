@@ -894,10 +894,15 @@ class TestInviteToEvent:
         }
 
     @pytest_asyncio.fixture
-    async def client(self, mock_event: JSONDict, mock_token: str) -> Spond:
+    async def client(
+        self,
+        mock_event: JSONDict,
+        mock_token: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> Spond:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.get_event = AsyncMock(return_value=mock_event)
+        monkeypatch.setattr(s, "get_event", AsyncMock(return_value=mock_event))
         return s
 
     @staticmethod
