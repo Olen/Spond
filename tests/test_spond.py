@@ -605,7 +605,7 @@ class TestClubLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__happy_path(self, mock_post) -> None:
+    async def test_login__happy_path(self, mock_post: MagicMock) -> None:
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
             return_value={"loginToken": "CLUB"}
         )
@@ -627,7 +627,9 @@ class TestClubLogin:
             {"loginToken": None},
         ],
     )
-    def test_extract_access_token__bad_shape_raises(self, login_result) -> None:
+    def test_extract_access_token__bad_shape_raises(
+        self, login_result: JSONDict
+    ) -> None:
         with pytest.raises(AuthenticationError):
             SpondClub._extract_access_token(login_result)
 
