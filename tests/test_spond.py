@@ -921,6 +921,51 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
+    async def test_get_posts__older_posts(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
+
+        await s.get_posts(
+            max_timestamp=datetime.fromisoformat("2026-12-17T16:34:22.442+01:00"),
+            prev_id="POST3",
+        )
+        await s.clientsession.close()
+
+        params = mock_get.call_args.kwargs["params"]
+        assert params["maxTimestamp"] == "2026-12-17T15:34:22.442Z"
+        assert params["prevId"] == "POST3"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("max_timestamp", "prev_id", "message"),
+        [
+            (datetime(2026, 12, 17, 12, 0), None, "timezone-aware"),
+            (None, "POST3", "needs `max_timestamp`"),
+        ],
+    )
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_posts__invalid_paging_raises(
+        self,
+        mock_get: MagicMock,
+        max_timestamp: datetime | None,
+        prev_id: str | None,
+        message: str,
+        mock_token: str,
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        with pytest.raises(ValueError, match=message):
+            await s.get_posts(max_timestamp=max_timestamp, prev_id=prev_id)
+        await s.clientsession.close()
+
+        mock_get.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
     async def test_get_posts__api_error_raises(
         self, mock_get: MagicMock, mock_token: str
     ) -> None:
@@ -1515,7 +1560,14 @@ class TestRequireAuthenticationDecorator:
 
         # `get_posts` is decorated and has a distinctive signature
         params = list(inspect.signature(Spond.get_posts).parameters)
-        assert params == ["self", "group_id", "max_posts", "include_comments"]
+        assert params == [
+            "self",
+            "group_id",
+            "max_posts",
+            "include_comments",
+            "max_timestamp",
+            "prev_id",
+        ]
 
     def test_decorator_preserves_docstring(self) -> None:
         """Decorated methods must expose their own docstring, not the

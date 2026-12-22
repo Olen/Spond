@@ -309,6 +309,8 @@ class Spond(_SpondBase):
         group_id: str | None = None,
         max_posts: int = 20,
         include_comments: bool = True,
+        max_timestamp: datetime | None = None,
+        prev_id: str | None = None,
     ) -> list[JSONDict]:
         """
         Retrieve posts from group walls.
@@ -328,6 +330,14 @@ class Spond(_SpondBase):
             Include comments on posts.
             Defaults to True.
             Uses `includeComments` API parameter.
+        max_timestamp : datetime, optional
+            Only include posts published at or before this time. Must be
+            timezone-aware.
+            Uses `maxTimestamp` API parameter.
+        prev_id : str, optional
+            UID of the last post you already have, to leave it out of the
+            result. Needs `max_timestamp`.
+            Uses `prevId` API parameter.
 
         Returns
         -------
@@ -338,8 +348,27 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when the request to the API fails.
+            Raised when `max_timestamp` is timezone-naive, when `prev_id` is
+            given without `max_timestamp`, or when the request to the API
+            fails.
+
+        Example
+        -------
+        Get the next page of older posts:
+
+        ```python
+        last = posts[-1]
+        older = await s.get_posts(
+            max_timestamp=datetime.fromisoformat(last["timestamp"]),
+            prev_id=last["id"],
+        )
+        ```
         """
+        if max_timestamp is not None and max_timestamp.utcoffset() is None:
+            raise ValueError("`max_timestamp` must be a timezone-aware datetime.")
+        if prev_id is not None and max_timestamp is None:
+            raise ValueError("`prev_id` needs `max_timestamp`.")
+
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
             "type": "PLAIN",
@@ -348,6 +377,10 @@ class Spond(_SpondBase):
         }
         if group_id:
             params["groupId"] = group_id
+        if max_timestamp is not None:
+            params["maxTimestamp"] = self._to_api_timestamp(max_timestamp)
+        if prev_id is not None:
+            params["prevId"] = prev_id
 
         async with self._request("get", url, params=params) as r:
             self.posts = await r.json()
