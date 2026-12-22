@@ -61,14 +61,45 @@ Either specify an existing `chat_id`, or both `user` and `group_uid` for a new c
 ### get_event_attendance_xlsx()
 Get Excel attendance report for a single event, available via the web client.
 
+### get_lineups(uid)
+Get the line-ups set for a match event, including each player's normalised pitch coordinates and the substitutes.
+Line-ups are created in the Spond mobile app and are not rendered by the web client.
+They carry `HOSTS_AND_ADMINS_ONLY` visibility, so they are readable only by an event's hosts and admins.
+
+### get_formations()
+Get Spond's catalogue of formation templates, used to resolve the `formationId` from `get_lineups()` to a name such as `4-4-2`.
+
 ### change_response()
 Change a member's response for an event (e.g. accept/decline)
 
 ### get_posts()
 Retrieve posts from group walls.
 
+### create_post(group_id, title, body, comments_disabled=False)
+Publish a post on a group wall. Members are notified as for any other post.
+
+### create_post_comment(post_id, text)
+Add a comment to a post.
+
+### create_event(group_id, heading, start, end=None, description="", member_ids=None, invite_all=False, comments_disabled=False)
+Create an event. `start` and `end` must be timezone-aware datetimes.
+Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
+Invitations are sent immediately.
+
+### invite_to_event(uid, member_ids=None, invite_all=False)
+Invite members to an existing event, for example one created without invitations.
+Use either `member_ids` or `invite_all=True`. Members who are already invited stay invited.
+
 ### get_profile()
 Retrieve information connected to the user's account.
+
+### update_member()
+Change details about a member. First use get_groups() to get all the member details,
+find the member you want to change and make the changes, then use this method to
+update in Spond.
+
+### get_members_xlsx()
+Get the Excel member export that is downloadable from the Spond web page.
 
 ## Example scripts
 
@@ -82,11 +113,17 @@ Generates an ics-file of upcoming events.
 ### groups.py
 Generates a json-file for each group you are a member of.
 
+### lineups.py
+Prints a text pitch diagram of the line-up for each match event that has one, using the players' normalised coordinates.
+
 ### attendance.py &lt;-f from_date&gt; &lt;-t to_date&gt; [-a]
 Generates a csv-file for each event between `from_date` and `to_date` with attendance status of all organizers.  The optional parameter `-a` also includes all members that has been invited.
 
 ### transactions.py
 Generates a csv-file for transactions / payments appeared in [Spond Club](https://www.spond.com/spond-club-overview/) > Finance > Payments.
+
+### update_member.py
+Changes the value of a custom field for one member of a group. Set `group_id` in `config.py` first.
 
 ### manual_test_functions.py
 Demonstrates most `get...()` methods.
@@ -137,6 +174,13 @@ uv run ruff check --fix  # autofix where possible
 uv run mypy .
 ```
 These checks are enforced on PRs.
+
+### Branches and releases
+
+- `main` has the current version. Most PRs should go there.
+- Branches named after a major version, such as `v2`, are for versions that are developed or maintained next to `main`.
+
+A new version is released when `version` in `pyproject.toml` is changed on one of these branches. Versions such as `1.3.0b1` are published as pre-releases, which `pip` only installs when asked to: `pip install --pre spond`.
 
 ### Keeping a PR up to date with `main`
 

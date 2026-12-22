@@ -18,6 +18,10 @@ _EVENT_TEMPLATE: JSONDict = {
         "latitude": None,
         "longitude": None,
     },
+    "matchEvent": False,
+    # Must stay None for ordinary events: Spond accepts an update with an empty
+    # match, but does not save it.
+    "matchInfo": None,
     "owners": [{"id": None}],
     "visibility": "INVITEES",
     "participantsHidden": False,
