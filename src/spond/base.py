@@ -311,9 +311,8 @@ class _SpondBase(ABC):
             )
 
         url = f"{self.api_url}auth2/2fa/resend"
-        async with self.clientsession.post(
-            url, json={"token": self._challenge_token}
-        ) as r:
+        sent_token = self._challenge_token
+        async with self.clientsession.post(url, json={"token": sent_token}) as r:
             status = r.status
             succeeded = r.ok
             result = await _read_json_object(r)
@@ -324,7 +323,9 @@ class _SpondBase(ABC):
             )
         if _is_auth_error(result) and not _is_sms_challenge(result):
             raise AuthenticationError(f"Resend failed. {_diagnostic_text(result)}")
-        self._apply_challenge_update(result)
+        # The challenge may have been completed or replaced while waiting.
+        if self._challenge_token == sent_token:
+            self._apply_challenge_update(result)
 
     async def refresh_access_token(self) -> None:
         """Exchange `self.refresh_token` for a new access token.

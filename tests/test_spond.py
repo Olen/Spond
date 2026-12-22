@@ -1438,6 +1438,34 @@ class TestSmsTwoFactor:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
+    async def test_resend_2fa__late_reply_does_not_restore_challenge(
+        self, mock_post: MagicMock
+    ) -> None:
+        """The code may be verified before the reply to a resend arrives."""
+        verified = asyncio.Event()
+        resend = _json_cm({**SMS_CHALLENGE, "token": "CHALLENGE_TOKEN_2"})
+
+        async def late_response() -> MagicMock:
+            await verified.wait()
+            return resend.response
+
+        resend.__aenter__ = AsyncMock(side_effect=late_response)
+        mock_post.side_effect = [resend, _json_cm(LOGIN_SUCCESS)]
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+
+        resending = asyncio.create_task(s.resend_2fa())
+        await asyncio.sleep(0)
+        await s.login_2fa("123456")
+        verified.set()
+        await resending
+        await s.clientsession.close()
+
+        assert s.token == ACCESS_TOKEN
+        assert s._challenge_token is None
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__without_challenge_does_not_post(
         self, mock_post: MagicMock
     ) -> None:
