@@ -95,7 +95,7 @@ class Group(ConnectedModel):
         ```
         """
         client = self._connected_client
-        url = f"{client.api_url}group/{self.uid}/exportMembers"
+        url = client._url("group", self.uid, "exportMembers")
         async with client._request("get", url) as r:
             return await r.read()
 

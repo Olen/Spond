@@ -35,6 +35,8 @@
   | `s.send_message(text, chat_id=chat_id)` | `chat.send(text)` |
 
   Get the object first, for example with `event = await s.get_event(uid)`.
+- **Arguments have new names**, to match the attributes: `group_uid`, `subgroup_uid`, `member_uids`, `prev_uid` and `club_uid` instead of `group_id`, `subgroup_id`, `member_ids`, `prev_id` and `club_id`. `create_event()` has `start_time` and `end_time` instead of `start` and `end`.
+- **`get_events()` uses the time of day in its filters.** In version 1, only the date was used. The times must be timezone-aware, for example `datetime.now(UTC)`.
 - **`None` clears a field in `update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
 
 ### New

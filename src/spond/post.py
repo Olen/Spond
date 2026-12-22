@@ -63,7 +63,7 @@ class Post(SaveableModel):
             The request failed.
         """
         client = self._connected_client
-        url = f"{client.api_url}posts/{self.uid}/comments"
+        url = client._url("posts", self.uid, "comments")
         data = {"text": text, "notifications": {"mentions": []}}
         async with client._request("post", url, json=data) as r:
             comment = Comment.model_validate(await r.json())
@@ -79,11 +79,11 @@ class Post(SaveableModel):
             The request failed.
         """
         client = self._connected_client
-        url = f"{client.api_url}posts/{self.uid}"
+        url = client._url("posts", self.uid)
         async with client._request("delete", url):
             pass
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
-        url = f"{client.api_url}posts/{self.uid}"
+        url = client._url("posts", self.uid)
         async with client._request("put", url, json=changes) as r:
             return await r.json()

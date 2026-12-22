@@ -2,7 +2,7 @@ import argparse
 import asyncio
 import csv
 import re
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
 from config import password, username
@@ -12,6 +12,12 @@ from spond.event import Event
 
 EXPORT_DIRPATH = Path("./exports")
 
+
+def _local_midnight(text: str) -> datetime:
+    """Return the start of the given day, in the time zone of this computer."""
+    return datetime.strptime(text, "%Y-%m-%d").astimezone()
+
+
 parser = argparse.ArgumentParser(
     description="Creates an attendance.csv for organizers of events."
 )
@@ -19,14 +25,14 @@ parser.add_argument(
     "-f",
     "--from",
     help="First date to query for. Date is included in results (format YYYY-MM-DD)",
-    type=date.fromisoformat,
+    type=_local_midnight,
     dest="f",
 )
 parser.add_argument(
     "-t",
     "--to",
     help="Last date to query for. Date is excluded from results (format YYYY-MM-DD)",
-    type=date.fromisoformat,
+    type=_local_midnight,
     dest="t",
 )
 parser.add_argument(

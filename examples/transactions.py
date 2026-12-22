@@ -26,7 +26,7 @@ args = parser.parse_args()
 
 async def main() -> None:
     async with SpondClub(username=username, password=password) as s:
-        transactions = await s.get_transactions(club_id=club_id, max_items=args.max)
+        transactions = await s.get_transactions(club_uid=club_id, max_items=args.max)
     if not transactions:
         print("No transactions found.")
         return
