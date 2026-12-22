@@ -402,6 +402,73 @@ class Spond(_SpondBase):
         return await self._post_authenticated(url, data)
 
     @_SpondBase.require_authentication
+    async def create_poll(
+        self,
+        group_id: str,
+        question: str,
+        options: list[str],
+        due: datetime,
+        description: str = "",
+        multiple_choice: bool = False,
+        hide_votes: bool = False,
+        comments_disabled: bool = False,
+    ) -> JSONDict:
+        """Publish a new poll on a group wall.
+
+        The poll is visible to all members of the group, and members are
+        notified as they would be for a poll created in the Spond app.
+
+        Parameters
+        ----------
+        group_id : str
+            UID of the group whose wall to post on.
+        question : str
+            The question to ask.
+        options : list[str]
+            The answers to choose from.
+        due : datetime
+            Deadline for voting. Must be timezone-aware.
+        description : str, optional
+            More details about the question.
+        multiple_choice : bool, optional
+            Let members vote for more than one option. Defaults to False.
+        hide_votes : bool, optional
+            Hide the votes from ordinary members. Defaults to False.
+        comments_disabled : bool, optional
+            Prevent members from commenting on the poll. Defaults to False.
+
+        Returns
+        -------
+        JSONDict
+            The created post as returned by the Spond API, including its new
+            `id`. The poll itself is in `poll`.
+
+        Raises
+        ------
+        ValueError
+            Raised when `due` is timezone-naive, or when the request to the
+            API fails.
+        """
+        if due.utcoffset() is None:
+            raise ValueError("`due` must be a timezone-aware datetime.")
+
+        data: JSONDict = {
+            "type": "POLL",
+            "groupId": group_id,
+            "commentsDisabled": comments_disabled,
+            "poll": {
+                "type": "TEXT",
+                "question": question,
+                "description": description,
+                "options": [{"text": option} for option in options],
+                "dueBy": self._to_api_timestamp(due),
+                "multipleChoice": multiple_choice,
+                "hideVotes": hide_votes,
+            },
+        }
+        return await self._post_authenticated(f"{self.api_url}posts", data)
+
+    @_SpondBase.require_authentication
     async def create_post_comment(self, post_id: str, text: str) -> JSONDict:
         """Add a comment to a group wall post.
 
