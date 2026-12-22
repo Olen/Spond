@@ -267,7 +267,7 @@ class Event(SaveableModel):
     def group_uid(self) -> str | None:
         """The `uid` of the group the event belongs to."""
         group = self.raw_recipients.get("group")
-        return group["id"] if isinstance(group, dict) else None
+        return group.get("id") if isinstance(group, dict) else None
 
     @property
     def recipients(self) -> Recipients:
@@ -501,8 +501,9 @@ class Event(SaveableModel):
 
     def _has_unclear_invitees(self) -> bool:
         """Return whether Spond sent an unexpected value where the invitees are."""
-        if "responses" in self._unexpected:
-            return self.responses._unexpected != {"decline_messages"}
+        only_messages = self.responses._unexpected == {"decline_messages"}
+        if "responses" in self._unexpected and not only_messages:
+            return True
         if "profiles" in self.recipients._unexpected:
             return True
         group = self.recipients.group

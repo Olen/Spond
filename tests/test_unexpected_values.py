@@ -277,8 +277,8 @@ async def test_invite__raises_when_recipients_are_unclear(
 def test_warning_does_not_show_ids_or_emojis() -> None:
     data = {
         "id": "E1",
-        "responses": {"declineMessages": {"ABC123": {"message": 1}}},
-        "comments": [{"id": "C1", "reactions": {"❤️": {"ABC123": "odd"}}}],
+        "responses": {"declineMessages": {"ABCDEF": {"message": 1}}},
+        "comments": [{"id": "C1", "reactions": {"❤️": {"ABCDEF": "odd"}}}],
     }
 
     with pytest.warns(UnexpectedValueWarning) as caught:
@@ -287,5 +287,33 @@ def test_warning_does_not_show_ids_or_emojis() -> None:
     messages = " ".join(str(w.message) for w in caught)
     assert "Event.responses.declineMessages.message" in messages
     assert "Event.comments.reactions" in messages
-    assert "ABC123" not in messages
-    assert event.responses.decline_messages["ABC123"].message == ""
+    assert "ABCDEF" not in messages
+    assert event.responses.decline_messages["ABCDEF"].message == ""
+
+
+@pytest.mark.asyncio
+async def test_invite__raises_when_messages_and_profiles_are_unexpected(
+    api: FakeApi, client: Spond
+) -> None:
+    group = {"id": "GID1", "members": [{"id": "M1"}]}
+    current = {
+        "id": "E1",
+        "recipients": {"group": group, "profiles": "odd"},
+        "responses": {"declineMessages": "odd"},
+    }
+    api.reply("get", "sponds/E1", current)
+    event = event_from_api({"id": "E1"}, client)
+
+    with (
+        pytest.warns(UnexpectedValueWarning),
+        pytest.raises(SpondError, match="invited"),
+    ):
+        await event.invite(["M1"])
+
+    assert [r.method for r in api.requests] == ["get"]
+
+
+def test_group_without_id() -> None:
+    event = Event.from_api({"id": "E1", "recipients": {"group": {}}})
+
+    assert event.group_uid is None

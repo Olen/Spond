@@ -81,9 +81,8 @@ class SpondModel(BaseModel):
         problems = without_nested_paths(problems)
         messages = set()
         for path, problem in problems.items():
-            instance._mark_as_unexpected(path)
-            names = [part for part in path if _is_field_name(part)]
-            messages.add(f"{'.'.join([cls.__name__, *map(str, names)])}: {problem}")
+            names = instance._mark_as_unexpected(path)
+            messages.add(f"{'.'.join([cls.__name__, *names])}: {problem}")
         for message in sorted(messages):
             warnings.warn(
                 f"Spond sent an unexpected value, which is left empty. {message}",
@@ -92,17 +91,22 @@ class SpondModel(BaseModel):
             )
         return instance
 
-    def _mark_as_unexpected(self, path: Path) -> None:
-        """Remember the field at `path`, here and on the objects on the way to it."""
-        name = self._python_name(str(path[0]))
+    def _mark_as_unexpected(self, path: Path) -> list[str]:
+        """Remember the field at `path`, here and on the objects on the way to it.
+
+        Returns the names of the fields on the way. Positions in lists, and keys
+        such as ids, are left out.
+        """
+        api_name = str(path[0])
+        name = self._python_name(api_name)
         self._unexpected.add(name)
         value = getattr(self, name)
         for index, part in enumerate(path[1:], start=1):
             if isinstance(value, SpondModel):
-                value._mark_as_unexpected(path[index:])
-                return
+                return [api_name, *value._mark_as_unexpected(path[index:])]
             if index < len(path) - 1:
                 value = value[part]
+        return [api_name]
 
     @classmethod
     def _python_name(cls, api_name: str) -> str:
@@ -129,11 +133,6 @@ class SpondModel(BaseModel):
             and self.__dict__ == other.__dict__
             and self.__pydantic_extra__ == other.__pydantic_extra__
         )
-
-
-def _is_field_name(part: int | str) -> bool:
-    """Return False for positions in lists, and for keys such as ids and emojis."""
-    return isinstance(part, str) and part.isascii() and part.isalpha()
 
 
 def _validate_date(
