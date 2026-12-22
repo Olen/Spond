@@ -86,7 +86,9 @@ class TestPost:
     @pytest.mark.asyncio
     async def test_comments_are_kept_after_save(self, api: FakeApi, post: Post) -> None:
         api.reply("post", "posts/POST1/comments", {"id": "C2", "text": "Hello"})
-        api.reply("put", "posts/POST1", {**POST, "title": "New"})
+        reply = {**POST, "title": "New"}
+        del reply["comments"]
+        api.reply("put", "posts/POST1", reply)
 
         await post.add_comment("Hello")
         await post.update(title="New")

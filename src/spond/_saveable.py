@@ -41,9 +41,10 @@ class SaveableModel(ConnectedModel):
     """
 
     _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset()
-    """Fields that `save()` doesn't replace with the contents of Spond's reply."""
+    """Fields that keep their contents if Spond's reply to `save()` lacks them."""
 
     _saved: JSONDict = PrivateAttr(default_factory=dict)
+    """The contents Spond has, by the names Spond uses."""
 
     def _connect(self, client: Spond) -> Self:
         """Attach the client, and remember the current contents as saved."""
@@ -66,16 +67,28 @@ class SaveableModel(ConnectedModel):
             Spond accepted the request, but ignored some of the changes.
         """
         client = self._connected_client
-        changed = self._changed_fields()
-        if not changed:
+        contents = self._contents()
+        changes = self._changes(contents)
+        if not changes:
             return
 
-        reply = await self._send_changes(client, self._to_api(changed))
+        reply = await self._send_changes(client, changes)
         refreshed = type(self).model_validate(reply)
         saved = refreshed._contents()
-        ignored = [name for name in changed if saved.get(name) == self._saved.get(name)]
 
-        self._take_over(refreshed, keep={*self._KEPT_ON_SAVE, *ignored})
+        ignored = [
+            self._python_name(name)
+            for name, value in changes.items()
+            if _is_ignored(value, self._saved.get(name), saved.get(name))
+        ]
+        changed_during_save = [
+            self._python_name(name)
+            for name, value in self._contents().items()
+            if value != contents.get(name)
+        ]
+        missing = self._KEPT_ON_SAVE - refreshed.model_fields_set
+
+        self._take_over(refreshed, keep={*ignored, *changed_during_save, *missing})
         self._saved = saved
         if ignored:
             raise ChangesNotSavedError(ignored)
@@ -102,41 +115,33 @@ class SaveableModel(ConnectedModel):
         """Send the changes to Spond, and return the reply."""
 
     def _contents(self) -> JSONDict:
-        """Return the contents that can be changed, by their Python names."""
+        """Return the contents that can be changed, by the names Spond uses."""
         fields = type(self).model_fields
         read_only = {name for name, field in fields.items() if field.frozen}
-        return self.model_dump(mode="json", by_alias=False, exclude=read_only)
+        return self.model_dump(mode="json", exclude=read_only)
 
-    def _changed_fields(self) -> list[str]:
-        """Return the names of the fields that differ from what Spond has."""
-        return [
-            name
-            for name, value in self._contents().items()
-            if value != self._saved.get(name)
-        ]
-
-    def _to_api(self, names: list[str]) -> JSONDict:
-        """Return the given fields with the names and format Spond uses."""
-        everything = self.model_dump(mode="json")
+    def _changes(self, contents: JSONDict) -> JSONDict:
+        """Return the parts of `contents` that differ from what Spond has."""
         # Leaves out empty defaults inside fields, such as `location.country`.
         without_defaults = self.model_dump(mode="json", exclude_unset=True)
         changes = {}
-        for name in names:
-            api_name = self._api_name(name)
-            if api_name in without_defaults:
-                changes[api_name] = without_defaults[api_name]
+        for name, value in contents.items():
+            if value == self._saved.get(name):
+                continue
+            if name in without_defaults:
+                changes[name] = without_defaults[name]
             else:
                 # A list or dictionary that was missing, and is changed in place.
-                changes[api_name] = everything[api_name]
+                changes[name] = value
         return changes
 
     @classmethod
-    def _api_name(cls, name: str) -> str:
-        """Return the name Spond uses. Unknown fields already have that name."""
-        field = cls.model_fields.get(name)
-        if field is None or field.alias is None:
-            return name
-        return field.alias
+    def _python_name(cls, api_name: str) -> str:
+        """Return the name of the field that Spond calls `api_name`."""
+        for name, field in cls.model_fields.items():
+            if field.alias == api_name:
+                return name
+        return api_name
 
     def _take_over(self, other: Self, keep: set[str]) -> None:
         """Replace the contents with those of `other`, except the fields in `keep`."""
@@ -157,3 +162,18 @@ class SaveableModel(ConnectedModel):
         """Set a field with a value from Spond, also if it is read-only."""
         self.__dict__[name] = value
         self.__pydantic_fields_set__.add(name)
+
+
+def _is_ignored(sent: Any, before: Any, after: Any) -> bool:  # noqa: ANN401
+    """Return whether Spond kept the old value, or a part of it."""
+    if after == before:
+        return True
+    if not (
+        isinstance(sent, dict) and isinstance(before, dict) and isinstance(after, dict)
+    ):
+        return False
+    for name, value in sent.items():
+        is_changed = value != before.get(name)
+        if is_changed and _is_ignored(value, before.get(name), after.get(name)):
+            return True
+    return False

@@ -269,6 +269,62 @@ class TestSave:
         assert match.match_info.opponent_name == "Rivals"
 
     @pytest.mark.asyncio
+    async def test_ignored_change_inside_a_field_raises(
+        self, api: FakeApi, match: Match
+    ) -> None:
+        """Spond saves the name of the opponent, but not the score."""
+        info = {"teamName": "Us", "opponentName": "Rivals", "scoresSet": False}
+        reply = reply_to_save(matchEvent=True, matchInfo=info)
+        api.reply("post", "sponds/E1", reply)
+
+        match.match_info.opponent_name = "Rivals"
+        match.match_info.team_score = 3
+        with pytest.raises(ChangesNotSavedError, match="match_info"):
+            await match.save()
+
+        assert match.match_info.team_score == 3
+
+    @pytest.mark.asyncio
+    async def test_new_location_may_keep_the_old_id(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        location = {"id": "L1", "address": "Street 2"}
+        api.reply("post", "sponds/E1", reply_to_save(location=location))
+
+        await event.update(location=Location(address="Street 2"))
+
+        assert event.location is not None
+        assert event.location.uid == "L1"
+
+    @pytest.mark.asyncio
+    async def test_changes_made_during_a_save_are_kept(
+        self, api: FakeApi, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def edit_during_save(client: Spond, changes: JSONDict) -> JSONDict:
+            event.description = "Written during the save"
+            return reply_to_save(heading="Match")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Event, "_send_changes", staticmethod(edit_during_save))
+            await event.update(heading="Match")
+        assert event.heading == "Match"
+        assert event.description == "Written during the save"
+
+        new = "Written during the save"
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match", description=new))
+        await event.save()
+        assert api.requests[0].json == {"description": new}
+
+    @pytest.mark.asyncio
+    async def test_takes_over_new_responses(self, api: FakeApi, event: Event) -> None:
+        reply = reply_to_save(heading="Match", responses={"acceptedIds": ["M1", "M2"]})
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(heading="Match")
+
+        assert event.responses.accepted_uids == ["M1", "M2"]
+
+    @pytest.mark.asyncio
     async def test_without_client_raises(self) -> None:
         event = Event.model_validate(EVENT)
 

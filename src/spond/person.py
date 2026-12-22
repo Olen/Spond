@@ -120,4 +120,7 @@ class Member(Person, SaveableModel):
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
         url = client._url("group", self._group_uid, "member")
         async with client._request("post", url, json={"id": self.uid, **changes}) as r:
-            return await r.json()
+            reply = await r.json()
+        # Keep the guardians on this object, which are connected to the client.
+        reply.pop("guardians", None)
+        return reply
