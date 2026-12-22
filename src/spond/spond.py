@@ -93,6 +93,7 @@ class Spond(_SpondBase):
         self.posts: list[JSONDict] | None = None
         self.messages: list[JSONDict] | None = None
         self.profile: JSONDict | None = None
+        self.formations: list[JSONDict] | None = None
 
     async def _login_chat(self) -> None:
         """Perform the secondary handshake with Spond's chat server.
@@ -830,6 +831,91 @@ class Spond(_SpondBase):
             return await r.read()
 
     @_SpondBase.require_authentication
+    async def get_lineups(self, uid: str) -> list[JSONDict]:
+        """Retrieve the line-ups set for a match event.
+
+        Line-ups are created in the Spond mobile app. The web client does not
+        render them, but the data is returned by the same consumer API and
+        needs no special headers or client identification.
+
+        Each line-up carries `visibility: "HOSTS_AND_ADMINS_ONLY"`, indicating
+        that line-ups are readable only by an event's hosts and admins.
+
+        Parameters
+        ----------
+        uid : str
+            UID of the event whose line-ups to fetch.
+
+        Returns
+        -------
+        list[JSONDict]
+            One dict per line-up; an event may hold several. Each contains
+            `id`, `spondId`, `name`, `activityType`, `visibility`, `players`
+            and `substitutes`. Empty list if no line-up has been set.
+
+            Entries in `players` always carry normalised pitch coordinates
+            `x` and `y` in the range 0.0-1.0, where `y` runs from the
+            opponent's goal at 0.0 to the team's own goal at 1.0.
+
+            A slot with a player assigned to it also carries a `membershipId`
+            (matching a member `id` from `get_groups()`) and a `playerName`.
+            Both are optional: an unfilled slot in the formation omits
+            `membershipId` entirely, and its `playerName` is an empty string
+            or absent. `substitutes` entries carry `membershipId` and
+            `playerName` on the same optional basis, without coordinates.
+
+            `formationId` is present only when a formation template was
+            applied, and absent when the players were positioned freely.
+            Where present, resolve it against `get_formations()`.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}sponds/{uid}/lineups"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            return await r.json()
+
+    @_SpondBase.require_authentication
+    async def get_formations(self) -> list[JSONDict]:
+        """Retrieve Spond's catalogue of formation templates.
+
+        A static reference list, identical for all groups, used to resolve the
+        `formationId` from `get_lineups()` to a readable formation name. The
+        full response is cached on `self.formations`.
+
+        Returns
+        -------
+        list[JSONDict]
+            One dict per formation, each with `id`, `name` (e.g. `"4-4-2"`),
+            `teamSize`, and a `positions` list of `{name, x, y}` holding the
+            template's default coordinates.
+
+            Note that each position's `name` is a localisation key such as
+            `"lineup_football_goalkeeper"`, not a display string.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}lineups/formations"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            self.formations = await r.json()
+            return self.formations
+
+    @_SpondBase.require_authentication
     async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
         """Update a single member's response (accept/decline) for an event.
 
@@ -940,3 +1026,62 @@ class Spond(_SpondBase):
                     f"Request failed with status {r.status}: {error_details}"
                 )
             return await r.json()
+
+    @_SpondBase.require_authentication
+    async def update_member(self, group_id: str, member: JSONDict) -> JSONDict:
+        """Update member details.
+
+        Subject to authenticated user's access permissions.
+
+        First get the member data with either get_groups() or get_person(),
+        modify some values then write back with this method.
+
+        Parameters
+        ----------
+        group_id : str
+            Group ID of the member
+        member : JSONDict
+            Member data to update
+
+        Returns
+        -------
+        JSONDict
+             The response from the Spond server which is the updated member
+             data on success or an error message on failure.
+        """
+
+        url = f"{self.api_url}group/{group_id}/member"
+        async with self.clientsession.post(
+            url, json=member, headers=self.auth_headers
+        ) as r:
+            return await r.json()
+
+    @_SpondBase.require_authentication
+    async def get_members_xlsx(self, group_id: str) -> bytes:
+        """Get Excel spreadsheet with member details
+
+        An Excel spreadsheet with all member data can be downloaded from the Spond website.
+        This fetches that same Excel file.
+
+        Parameters
+        ----------
+        group_id : str
+            Group ID of the members
+
+        Returns:
+        -------
+            bytes: XLSX binary data
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}group/{group_id}/exportMembers"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            return await r.read()

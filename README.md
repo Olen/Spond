@@ -10,13 +10,7 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 ### Requirements
 
 - Python 3.11 or later
-- `aiohttp` 3.13.0 or later
-
-The `aiohttp` bound is a compatibility floor, not a security one — which
-advisories matter depends on your application, so pinning is your call. For
-reference: releases below 3.14.3 carry known HTTP-parser advisories, the most
-serious being [CVE-2026-69244](https://github.com/advisories/GHSA-cq5v-8q36-5273).
-Installing without a pin already gives you the newest `aiohttp`.
+- `aiohttp` 3.14.4 or later
 
 ## Usage
 
@@ -67,6 +61,14 @@ Either specify an existing `chat_id`, or both `user` and `group_uid` for a new c
 ### get_event_attendance_xlsx()
 Get Excel attendance report for a single event, available via the web client.
 
+### get_lineups(uid)
+Get the line-ups set for a match event, including each player's normalised pitch coordinates and the substitutes.
+Line-ups are created in the Spond mobile app and are not rendered by the web client.
+They carry `HOSTS_AND_ADMINS_ONLY` visibility, so they are readable only by an event's hosts and admins.
+
+### get_formations()
+Get Spond's catalogue of formation templates, used to resolve the `formationId` from `get_lineups()` to a name such as `4-4-2`.
+
 ### change_response()
 Change a member's response for an event (e.g. accept/decline)
 
@@ -75,6 +77,14 @@ Retrieve posts from group walls.
 
 ### get_profile()
 Retrieve information connected to the user's account.
+
+### update_member()
+Change details about a member. First use get_groups() to get all the member details,
+find the member you want to change and make the changes, then use this method to
+update in Spond.
+
+### get_members_xlsx()
+Get the Excel member export that is downloadable from the Spond web page.
 
 ## Example scripts
 
@@ -87,6 +97,9 @@ Generates an ics-file of upcoming events.
 
 ### groups.py
 Generates a json-file for each group you are a member of.
+
+### lineups.py
+Prints a text pitch diagram of the line-up for each match event that has one, using the players' normalised coordinates.
 
 ### attendance.py &lt;-f from_date&gt; &lt;-t to_date&gt; [-a]
 Generates a csv-file for each event between `from_date` and `to_date` with attendance status of all organizers.  The optional parameter `-a` also includes all members that has been invited.
@@ -104,18 +117,17 @@ Demonstrates most `get...()` methods.
 
 ## API documentation
 
-The library's API documentation is generated from the docstrings in `spond/`
+The library's API documentation is generated from the docstrings in `src/spond`
 using [pdoc](https://pdoc.dev/) and published to GitHub Pages on every push
 to `main`:
 
 **[https://olen.github.io/Spond/](https://olen.github.io/Spond/)**
 
-To browse the same docs locally (useful when iterating on docstrings),
-install the dev dependencies and start the pdoc dev server:
+To browse docs locally (useful when iterating on docstrings),
+start the pdoc dev server:
 
 ```shell
-poetry install
-poetry run pdoc --docformat numpy ./spond
+uv run pdoc --docformat numpy spond
 ```
 
 A browser tab opens at `http://localhost:8080` with a searchable, navigable
@@ -125,16 +137,12 @@ next to each one. Pages update automatically when the docstrings change.
 To generate static HTML instead:
 
 ```shell
-poetry run pdoc --docformat numpy -o docs/ ./spond
+uv run pdoc --docformat numpy -o docs/ spond
 ```
 
 The `--docformat numpy` flag parses NumPy-style `Parameters`, `Returns`, and
 `Raises` sections as structured lists — omit it and the param list renders as
 one flat paragraph.
-
-The leading `./` is important when developing inside the repo — without it,
-pdoc would document the *installed* `spond` package from `site-packages`
-rather than your local checkout.
 
 ## Contributing
 
