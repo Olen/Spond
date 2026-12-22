@@ -138,7 +138,13 @@ jobs:
             OPTIONS=(--prerelease)
             PREVIOUS=$(git describe --tags --abbrev=0 --first-parent)
           else
-            OPTIONS=()
+            # A fix for an older version must not replace a newer one as "Latest".
+            HIGHEST=$({ git tag; echo "v$VERSION"; } | grep -E '^v[0-9.]+$' | sort -V | tail -1)
+            if [[ "$HIGHEST" == "v$VERSION" ]]; then
+              OPTIONS=(--latest)
+            else
+              OPTIONS=(--latest=false)
+            fi
             PREVIOUS=$(git describe --tags --abbrev=0 --first-parent \
               --exclude '*a[0-9]*' --exclude '*b[0-9]*' --exclude '*rc[0-9]*' --exclude '*.dev[0-9]*')
           fi
