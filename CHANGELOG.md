@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+> [!WARNING]
+> **Version 2.0 is coming, and it will break existing code.** Groups, events and other results will be objects instead of dictionaries, so `event["heading"]` becomes `event.heading`.
+>
+> Pin `spond` to version 1 now, so that you don't get 2.0 before you are ready:
+>
+> - `requirements.txt`: `spond<2`
+> - `pyproject.toml`: `"spond<2"`
+> - Command line: `pip install "spond<2"`
+
 ## 1.3.0b1
 
 This is a beta. Install it with `pip install spond==1.3.0b1`.
