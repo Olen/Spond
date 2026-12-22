@@ -6,7 +6,9 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 > [!WARNING]
 > **Version 2 breaks code written for version 1.** Groups, events and other results are objects instead of dictionaries, so `event["heading"]` is now `event.heading`.
 >
-> To stay on version 1, pin `spond<2` in your requirements, or install it with `pip install "spond<2"`.
+> [The migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md) shows what to change. To stay on version 1, pin `spond<2` in your requirements, or install it with `pip install "spond<2"`.
+
+**Contents:** [Install](#install) · [Getting started](#getting-started) · [Logging in](#logging-in) · [Groups and people](#groups-and-people) · [Events](#events) · [Posts and polls](#posts-and-polls) · [Messages](#messages) · [Spond Club](#spond-club) · [Saving changes](#saving-changes) · [Working with the objects](#working-with-the-objects) · [Errors and warnings](#errors-and-warnings) · [Example scripts](#example-scripts) · [Contributing](#contributing)
 
 ## Install
 
@@ -18,210 +20,394 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 - `aiohttp` 3.14.4 or later
 - `pydantic` 2.14 or later
 
-## Usage
+## Getting started
 
-You need a username and password from Spond
+You need the email address and password of a Spond account. The library can do what that account has access to.
 
-### Example code
-
-```
+```python
 import asyncio
+from datetime import UTC, datetime
+
 from spond import spond
 
-username = 'my@mail.invalid'
-password = 'Pa55worD'
-group_uid = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
 
-async def main():
-    async with spond.Spond(username=username, password=password) as s:
-        group = await s.get_group(group_uid)
-        print(group.name)
-
-asyncio.run(main())
-
-```
-
-### Results
-
-The `get_...()` methods return objects, such as `Group`, `Member`, `Event` and `Post`:
-
-```python
-for event in await s.get_events():
-    print(event.start_time, event.heading, len(event.responses.accepted_uids))
-```
-
-- The API documentation lists the attributes of each type. The [published version](https://olen.github.io/Spond/) is for version 1 until 2.0 is released, so run `uv run pdoc --docformat numpy spond` in a copy of this repository to see it.
-- Times are timezone-aware `datetime` objects.
-- `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
-- `event.model_dump(mode="json", exclude_unset=True)` returns a dictionary with the names Spond uses. Without `exclude_unset`, it also has the fields that are empty.
-- A few less used values are dictionaries with Spond's own names, for example `event.recipients` and `post.poll`.
-
-### SMS two-factor authentication
-
-If your account uses SMS codes, the first call raises `TwoFactorRequired`. Submit the code with `login_2fa()`:
-
-```python
-import asyncio
-
-from spond import TwoFactorRequired, spond
-
-async def main():
+async def main() -> None:
     async with spond.Spond(username="me@example.invalid", password="secret") as s:
-        try:
-            groups = await s.get_groups()
-        except TwoFactorRequired as challenge:
-            print(f"Code sent to {challenge.phone_number}")
-            await s.login_2fa(input("SMS code: "))
-            groups = await s.get_groups()
-        for group in groups:
-            print(group.name)
+        for group in await s.get_groups():
+            print(group.name, len(group.members))
+
+        for event in await s.get_events(min_start=datetime.now(UTC)):
+            print(event.start_time, event.heading, len(event.responses.accepted_uids))
+
 
 asyncio.run(main())
 ```
 
-- You can also pass a function as `two_factor_code`. It gets the `TwoFactorRequired` exception and returns the code.
-- Use `resend_2fa()` to get a new SMS.
-- If the code has expired and a new SMS doesn't help, create a new client to start over.
-- Too many logins lock the account. This raises `LoginAttemptsExceeded`.
-- To submit the code from another process, save `challenge.as_dict()` and pass it to `resume_challenge()`. See `examples/login_2fa.py`.
+- The library uses [asyncio](https://docs.python.org/3/library/asyncio.html). Write `async def` for functions that use it, and `await` when you call its methods. [This article](https://realpython.com/async-io-python/) is a good introduction.
+- `async with` closes the connection at the end. If the client has to live longer than a block, call `await s.clientsession.close()` when you are done.
+- `s` is the client in all the examples below.
+- Everything in Spond has a `uid`, which you use to get it again.
 
-`SpondClub` does not support SMS codes.
+## Logging in
+
+The first request logs in for you. If the login is refused, you get an `AuthenticationError`. Don't keep trying, since too many attempts lock the account. This raises `LoginAttemptsExceeded`.
+
+### SMS codes
+
+If your account uses SMS codes, the first request raises `TwoFactorRequired`. Submit the code with `login_2fa()`:
+
+```python
+from spond import TwoFactorRequired
+
+try:
+    groups = await s.get_groups()
+except TwoFactorRequired as challenge:
+    print(f"Code sent to {challenge.phone_number}")
+    await s.login_2fa(input("SMS code: "))
+    groups = await s.get_groups()
+```
+
+- You can also pass a function as `two_factor_code` when you create the client. It gets the `TwoFactorRequired` exception and returns the code.
+- Use `resend_2fa()` to get a new SMS. If that doesn't help, create a new client to start over.
+- To submit the code from another process, save `challenge.as_dict()` and pass it to `resume_challenge()`. See `examples/login_2fa.py`.
 
 ### Reusing a login
 
 Save the tokens to avoid a new login, and a new SMS, each time your script runs:
 
 ```python
-s = spond.Spond(
+async with spond.Spond(
     username="me@example.invalid",
     password="secret",
     access_token=saved_access_token,
     refresh_token=saved_refresh_token,
-)
-await s.refresh_access_token()
+) as s:
+    await s.refresh_access_token()
 ```
 
 After a login or a refresh, the tokens are in `s.token` and `s.refresh_token`. Store them as securely as your password.
 
 A token is not renewed by itself. When it has expired, requests raise `SpondAPIError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
 
-### Errors
-
-These errors are all a `SpondError`, and can be imported from `spond`:
-
-- `SpondAPIError`: the request failed. The HTTP status is in `status`, and the answer from Spond in `body`.
-- `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError`: nothing was found. They are all a `SpondNotFoundError`.
-- `ChangesNotSavedError`: Spond ignored some of the changes in a `save()`.
-- `AuthenticationError`: the login failed.
-
-If Spond sends a value of another type than expected, the field is left empty, and you get an `UnexpectedValueWarning` with the name of the field. The rest works as usual, but that field can't be saved, since that could delete the value at Spond. Please [open an issue](https://github.com/Olen/Spond/issues) if you see one.
-
-Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
-
-## Making changes
+## Groups and people
 
 ```python
-event = await s.get_event(uid)
+groups = await s.get_groups()
+group = await s.get_group(group_uid)
 
-event.heading = "New heading"
-event.location.address = "Street 1"
-await event.save()
-
-await event.update(description="Bring water", rsvp_date=None)
+for member in group.members:
+    print(member.full_name, member.email)
+    for guardian in member.guardians:
+        print("  guardian:", guardian.full_name, guardian.phone_number)
 ```
 
-- `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
-- Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
-- `None` or an empty value clears a field.
-- `save()` compares with what the object had when it was fetched. If that is a while ago, call `refresh()` on an event first.
-- If Spond refuses, you get a `SpondAPIError`. Your changes are still on the object, so you can correct them and call `save()` again.
-- Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
-- `refresh()` fetches the event again, and drops changes you have not saved.
+`get_group()` and `get_person()` use the groups that are already fetched. Call `get_groups()` to fetch them again.
 
-`save()` and `update()` work the same way for events, posts and members.
+### Finding a person
 
-### Events
+`get_person()` finds a member or guardian by `uid`, email address or full name, in any of your groups. The first match is returned.
 
-- `invite(member_uids)` or `invite(invite_all=True)`: invite members. Invitations are sent immediately, and those who are already invited stay invited.
-- `change_response(member_uid, accepted, decline_message="")`: accept or decline for a member.
-- `cancel(notify=False, reason="")`: cancel the event. Nobody is told unless you use `notify=True`.
-- `get_attendance_xlsx()`: Spond's Excel report of the attendance.
-- `get_lineups()`: only for matches. Only the event's hosts and the group's administrators can see the line-ups.
+```python
+kari = await s.get_person("Kari Nordmann")
+```
 
-Matches are a `Match`, which is also an `Event`:
+### Subgroups, roles and custom fields
+
+Members have the `uid`s of their subgroups and roles. The values of custom fields are in `custom_fields`, and their names in `group.field_defs`:
+
+```python
+for subgroup in group.subgroups:
+    members = [m for m in group.members if subgroup.uid in m.subgroup_uids]
+    print(subgroup.name, len(members))
+
+for field in group.field_defs:
+    print(field.name, member.custom_fields.get(field.uid))
+```
+
+### Changing a member
+
+```python
+member.phone_number = "+4791234567"
+await member.save()
+```
+
+See [Saving changes](#saving-changes). Guardians can't be changed with this library.
+
+### The member list as Excel
+
+```python
+from pathlib import Path
+
+Path("members.xlsx").write_bytes(await group.get_members_xlsx())
+```
+
+### Your own account
+
+```python
+profile = await s.get_profile()
+print(profile.full_name, profile.primary_email)
+```
+
+## Events
+
+### Getting events
+
+```python
+from datetime import UTC, datetime, timedelta
+
+now = datetime.now(UTC)
+events = await s.get_events(
+    group_uid=group_uid, min_start=now, max_start=now + timedelta(days=30)
+)
+event = await s.get_event(events[0].uid)
+```
+
+All the arguments to `get_events()` are optional:
+
+| Argument | |
+|---|---|
+| `group_uid`, `subgroup_uid` | Only events in this group or subgroup |
+| `min_start`, `max_start` | Only events that start after or before this time |
+| `min_end`, `max_end` | Only events that end after or before this time |
+| `include_scheduled` | Also events where the invitations are not sent yet |
+| `include_hidden` | Also hidden events. Needs `group_uid` |
+| `max_events` | How many to get. Defaults to 100 |
+
+Times must have a time zone, such as `datetime.now(UTC)` or `datetime(2027, 1, 20, 18, 0, tzinfo=ZoneInfo("Europe/Oslo"))`.
+
+### What an event has
+
+| Attributes | |
+|---|---|
+| `heading`, `description`, `location` | What and where |
+| `start_time`, `end_time`, `open_ended` | When |
+| `meetup_prior`, `meetup_time` | Minutes from meeting to start, and when to meet |
+| `responses` | Who is invited, and what they have answered |
+| `max_accepted`, `rsvp_date` | How many can come, and the deadline for answering |
+| `owners`, `comments`, `attachments`, `tasks` | |
+| `group_uid`, `url` | The group it belongs to, and its address in the web client |
+| `cancelled`, `cancelled_reason` | |
+
+`location` is `None` if the event has none.
+
+### Who is coming
+
+`event.responses` has the `uid`s of the members, by what they have answered: `accepted_uids`, `declined_uids`, `unanswered_uids`, `waiting_list_uids` and `unconfirmed_uids`. `all_uids` has everyone who is invited.
+
+```python
+for uid in event.responses.accepted_uids:
+    person = await s.get_person(uid)
+    print(person.full_name)
+```
+
+A person who has left the group is not found, and raises `PersonNotFoundError`.
+
+### Creating an event
+
+```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+oslo = ZoneInfo("Europe/Oslo")
+event = await s.create_event(
+    group_uid,
+    "Training",
+    start_time=datetime(2027, 1, 20, 18, 0, tzinfo=oslo),
+    end_time=datetime(2027, 1, 20, 19, 30, tzinfo=oslo),
+    description="Bring water",
+)
+```
+
+**Nobody is invited unless you ask for it.** Use `member_uids=[...]` to invite some members, or `invite_all=True` to invite the whole group. Invitations are sent immediately.
+
+### Changing an event
+
+```python
+from spond.event import Location
+
+event.heading = "Training outdoors"
+event.start_time += timedelta(hours=1)
+event.location = Location(feature="Stadium", address="Street 1")
+await event.save()
+
+await event.update(description="", rsvp_date=None)
+```
+
+See [Saving changes](#saving-changes).
+
+### Inviting, answering and cancelling
+
+```python
+await event.invite([kari.uid])
+await event.invite(invite_all=True)
+
+await event.change_response(kari.uid, accepted=True)
+await event.change_response(kari.uid, accepted=False, decline_message="Sick")
+
+await event.cancel()
+await event.cancel(notify=True, reason="Too much snow")
+```
+
+- Invitations are sent immediately. Those who are already invited stay invited.
+- Members with `respondent` set to `False` can't be invited. Spond doesn't say so, but they will be missing from `event.responses`.
+- `cancel()` tells nobody unless you use `notify=True`. A cancelled event still exists, but can't be changed.
+
+### Attendance as Excel
+
+```python
+Path("attendance.xlsx").write_bytes(await event.get_attendance_xlsx())
+```
+
+This is the same file as in the web client. See `examples/attendance.py` for how to make your own.
+
+### Matches
+
+Events that are matches are a `Match`, which has everything an `Event` has, and also `match_info` and `get_lineups()`:
 
 ```python
 from spond.event import Match
 
 if isinstance(event, Match):
-    print(event.match_info.opponent_name, await event.get_lineups())
+    info = event.match_info
+    print(info.team_name, info.team_score, "-", info.opponent_score, info.opponent_name)
+
+    formations = {f.uid: f.name for f in await s.get_formations()}
+    for lineup in await event.get_lineups():
+        print(lineup.name, formations.get(lineup.formation_uid))
+        for player in lineup.players:
+            print(player.name, player.x, player.y)
 ```
 
-### Posts and polls
+- The score can only be set in the Spond app.
+- If you change the name of a team, Spond also replaces the heading.
+- Only the event's hosts and the group's administrators can see the line-ups.
 
-- `add_comment(text)`: write a comment.
-- `delete()`: delete the post. This can't be undone.
-
-### People, groups and chats
-
-- `member.send_message(text)` and `guardian.send_message(text)`: send a message to one person. They need to have a Spond account.
-- `chat.send(text)`: send a message in a chat from `get_messages()`.
-- `group.get_members_xlsx()`: Spond's Excel file with all the members.
+## Posts and polls
 
 ```python
-kari = await s.get_person("Kari Nordmann")  # A member. Guardians can't be changed.
-await kari.update(phone_number="+4791234567")
-await kari.send_message("I have updated your phone number")
+posts = await s.get_posts(group_uid=group_uid, max_posts=20)
+polls = await s.get_posts(group_uid=group_uid, polls=True)
+
+for post in posts:
+    print(post.timestamp, post.title, len(post.comments))
 ```
 
-## Key methods
+Posts are returned with the newest first. To get older ones, start from the last one you have:
 
-### get_groups()
+```python
+last = posts[-1]
+older = await s.get_posts(max_timestamp=last.timestamp, prev_uid=last.uid)
+```
 
-Get details of all your group memberships and all members of those groups.
+Create, change, comment on and delete them like this. The members are notified about new posts and polls, as in the app.
 
-### get_group(uid)
-Get one group.
+```python
+post = await s.create_post(group_uid, "New shirts", "They have arrived!")
+await post.update(title="New shirts have arrived")
+await post.add_comment("Pick them up at training")
+await post.delete()
 
-### get_event(uid)
-Get one event.
+poll = await s.create_poll(
+    group_uid,
+    "Which day is best?",
+    ["Monday", "Thursday"],
+    due=datetime(2027, 1, 20, 12, 0, tzinfo=oslo),
+    multiple_choice=True,
+)
+```
 
-### get_events([group_uid, subgroup_uid, include_scheduled, include_hidden, max_end, min_end, max_start, min_start, max_events])
+The question and answers of a poll are in `poll.poll`, which is a dictionary. Deleting can't be undone.
 
-Get details of events, limited to 100 by default.
-Optional parameters allow filtering by start and end times (timezone-aware `datetime`s), group and subgroup; more events to be returned; inclusion of 'scheduled' events.
+## Messages
 
-### get_person(user)
-Find a member or guardian by name, email or `uid`.
+```python
+await kari.send_message("See you at training!")
 
-### get_messages(max_chats=100)
-Get chats, limited to 100 by default.
-Optional parameter allows more chats to be returned.
+for chat in await s.get_messages():
+    if chat.unread and chat.message is not None:
+        print(chat.name, chat.message.text)
+        await chat.send("Thanks!")
+```
 
-### get_formations()
-Get Spond's catalogue of formation templates, used to resolve the `formation_uid` of a line-up to a name such as `4-4-2`.
+- You can send messages to members and guardians who have a Spond account, that is, when `profile` is not `None`.
+- Only the latest message in each chat is available.
 
-### get_posts([group_uid, max_posts, include_comments, max_timestamp, prev_uid, polls])
-Retrieve posts from group walls, newest first. Use `polls=True` to get polls instead.
-Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `uid` as `prev_uid`.
+## Spond Club
 
-### create_post(group_uid, title, body, comments_disabled=False)
-Publish a post on a group wall. Members are notified as for any other post.
+Payments in Spond Club have their own client. SMS codes are not supported.
 
-### create_poll(group_uid, question, options, due, description="", multiple_choice=False, hide_votes=False, comments_disabled=False)
-Publish a poll on a group wall. `options` is a list of answers, and `due` must be a timezone-aware datetime.
-Members are notified as for any other poll.
+```python
+from spond.club import SpondClub
 
-### create_event(group_uid, heading, start_time, end_time=None, description="", member_uids=None, invite_all=False, comments_disabled=False)
-Create an event. `start_time` and `end_time` must be timezone-aware datetimes.
-Nobody is invited by default. Use `member_uids` to invite specific members, or `invite_all=True` to invite the whole group.
-Invitations are sent immediately.
+async with SpondClub(username="me@example.invalid", password="secret") as sc:
+    for payment in await sc.get_transactions(club_uid, max_items=50):
+        print(payment.paid_at, payment.payment_name, payment.paid_by_name)
+```
 
-### get_profile()
-Retrieve information connected to the user's account.
+You find `club_uid` in the address of the Spond Club web page. It is not the same as `group_uid`.
 
-### SpondClub.get_transactions(club_uid, skip=None, max_items=100)
-Get payments from Spond Club. This has its own client, `spond.club.SpondClub`. See `examples/transactions.py`.
+## Saving changes
+
+Events, posts and members have `save()` and `update()`:
+
+```python
+event.heading = "New heading"
+event.description = "Bring water"
+await event.save()
+
+await event.update(heading="New heading", description="Bring water")
+```
+
+- `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
+- Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
+- `None` or an empty value clears a field.
+- Fields that can't be changed raise an error when you set them, for example `event.responses`.
+- `save()` compares with what the object had when it was fetched. If that is a while ago, call `await event.refresh()` first. It also drops changes you have not saved.
+- If Spond refuses, you get a `SpondAPIError`. Your changes are still on the object, so you can correct them and call `save()` again.
+- Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
+
+## Working with the objects
+
+- **Attributes always exist.** If Spond has no value, they are `None` or empty.
+- **Times** are `datetime` objects with a time zone. Use `event.start_time.astimezone()` to get the local time.
+- **Comparing:** `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
+- **Looking up:** `{event.uid: event for event in events}` makes it quick to find an event.
+- **Dictionaries and JSON:** `event.model_dump(mode="json", exclude_unset=True)` returns a dictionary with the names Spond uses, and `event.model_dump_json(exclude_unset=True)` returns it as text. Without `exclude_unset`, they also have the fields that are empty.
+- **Dictionaries with Spond's own names** are used for a few less used values, for example `event.recipients`, `event.tasks` and `post.poll`.
+- **Fields that this library doesn't know** are kept, under the name Spond uses.
+- **Printing** an object only shows a few details, so that personal details don't end up in logs by accident.
+
+All the attributes are in the API documentation. The [published version](https://olen.github.io/Spond/) is for version 1 until 2.0 is released. To see it for version 2, run `uv run pdoc --docformat numpy spond` in a copy of this repository.
+
+## Errors and warnings
+
+```python
+from spond import EventNotFoundError, SpondAPIError
+
+try:
+    event = await s.get_event(uid)
+except EventNotFoundError:
+    print("There is no such event")
+except SpondAPIError as e:
+    print("Spond refused the request:", e.status, e.body)
+```
+
+| Error | |
+|---|---|
+| `SpondError` | All the errors below |
+| `SpondAPIError` | The request failed. Has `status` and `body` |
+| `EventNotFoundError`, `GroupNotFoundError`, `PersonNotFoundError` | Nothing was found. They are all a `SpondNotFoundError` |
+| `ChangesNotSavedError` | Spond ignored some of the changes in a `save()`. Has `fields` |
+| `AuthenticationError` | The login failed |
+| `TwoFactorRequired`, `LoginAttemptsExceeded` | An SMS code is needed, or the account is locked. Both are an `AuthenticationError` |
+
+Import them from `spond`. Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
+
+### Unexpected values
+
+Spond has no public documentation of its API, so the types are based on what we have seen. If Spond sends a value of another type, that field is left empty, and you get an `UnexpectedValueWarning` with its name. The rest works as usual, but the field can't be saved, since that could delete the value at Spond.
+
+Please [open an issue](https://github.com/Olen/Spond/issues) if you see one. The warning doesn't show the contents.
 
 ## Example scripts
 
@@ -252,11 +438,6 @@ Demonstrates most `get...()` methods.
 
 ### login_2fa.py
 Starts an SMS challenge, then verifies the code on a new client (the two-process flow). Accounts without SMS two-factor authentication log in on the first step.
-
-## AsyncIO
-If [asyncio](https://docs.python.org/3/library/asyncio.html) is new to you, follow the examples above. Write `async def` for functions that use the library, and `await` when you call them.
-
-[This article](https://realpython.com/async-io-python/) will give a nice introduction to both why, when and how to use asyncio in projects.
 
 ## API documentation
 
