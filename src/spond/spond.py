@@ -9,6 +9,7 @@ events, posts, and chats. For the separate Spond Club finance API, see
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 
 from . import JSONDict
@@ -143,6 +144,7 @@ class Spond(_SpondBase):
         self.posts: list[JSONDict] | None = None
         self.messages: list[JSONDict] | None = None
         self.profile: JSONDict | None = None
+        self.formations: list[JSONDict] | None = None
 
     async def _login_chat(self) -> None:
         """Perform the secondary handshake with Spond's chat server.
@@ -348,6 +350,99 @@ class Spond(_SpondBase):
                 )
             self.posts = await r.json()
             return self.posts
+
+    @_SpondBase.require_authentication
+    async def create_post(
+        self,
+        group_id: str,
+        title: str,
+        body: str,
+        comments_disabled: bool = False,
+    ) -> JSONDict:
+        """Publish a new post on a group wall.
+
+        The post is visible to all members of the group, and members are
+        notified as they would be for a post created in the Spond app.
+
+        Parameters
+        ----------
+        group_id : str
+            UID of the group whose wall to post on.
+        title : str
+            Post title.
+        body : str
+            Post text.
+        comments_disabled : bool, optional
+            Prevent members from commenting on the post. Defaults to False.
+
+        Returns
+        -------
+        JSONDict
+            The created post as returned by the Spond API, including its new
+            `id`.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}posts"
+        data: JSONDict = {
+            "type": "PLAIN",
+            "groupId": group_id,
+            "visibility": "ALL",
+            "commentsDisabled": comments_disabled,
+            "attachments": [],
+            "title": title,
+            "body": body,
+            "media": [],
+        }
+        return await self._post_authenticated(url, data)
+
+    @_SpondBase.require_authentication
+    async def create_post_comment(self, post_id: str, text: str) -> JSONDict:
+        """Add a comment to a group wall post.
+
+        Parameters
+        ----------
+        post_id : str
+            UID of the post to comment on, e.g. an `id` from `get_posts()` or
+            `create_post()`.
+        text : str
+            Comment text.
+
+        Returns
+        -------
+        JSONDict
+            The created comment as returned by the Spond API, with keys `id`,
+            `fromProfileId`, `timestamp`, `text` and `reactions`.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}posts/{post_id}/comments"
+        data: JSONDict = {"text": text, "notifications": {"mentions": []}}
+        return await self._post_authenticated(url, data)
+
+    async def _post_authenticated(self, url: str, data: JSONDict) -> JSONDict:
+        """POST `data` as JSON to `url` and return the decoded response.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        async with self.clientsession.post(
+            url, json=data, headers=self.auth_headers
+        ) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            return await r.json()
 
     @_SpondBase.require_authentication
     async def get_messages(self, max_chats: int = 100) -> list[JSONDict] | None:
@@ -617,6 +712,198 @@ class Spond(_SpondBase):
         return await self._get_entity(self._EVENT, uid)
 
     @_SpondBase.require_authentication
+    async def create_event(
+        self,
+        group_id: str,
+        heading: str,
+        start: datetime,
+        end: datetime | None = None,
+        description: str = "",
+        member_ids: list[str] | None = None,
+        invite_all: bool = False,
+        comments_disabled: bool = False,
+    ) -> JSONDict:
+        """Create a new event in a group.
+
+        Nobody is invited unless `member_ids` or `invite_all` is given.
+        Invitations are sent immediately, and the authenticated user is set as
+        the event's organiser.
+
+        Parameters
+        ----------
+        group_id : str
+            UID of the group the event belongs to.
+        heading : str
+            Event title.
+        start : datetime
+            Start time. Must be timezone-aware, so the time sent to Spond is
+            unambiguous.
+        end : datetime, optional
+            End time. Must be timezone-aware. If omitted, the event is
+            open-ended.
+        description : str, optional
+            Event description.
+        member_ids : list[str], optional
+            Member ids to invite (as in `group["members"][i]["id"]`). Cannot
+            be combined with `invite_all`.
+        invite_all : bool, optional
+            Invite every member of the group. Defaults to False.
+        comments_disabled : bool, optional
+            Prevent invitees from commenting on the event. Defaults to False.
+
+        Returns
+        -------
+        JSONDict
+            The created event as returned by the Spond API, including its new
+            `id`.
+
+        Raises
+        ------
+        ValueError
+            Raised when `start` or `end` is timezone-naive, when both
+            `member_ids` and `invite_all` are given, or when the request to
+            the API fails.
+        KeyError
+            Raised when `invite_all` is set and no group with `group_id` is
+            found.
+        """
+        for name, value in (("start", start), ("end", end)):
+            if value is not None and value.utcoffset() is None:
+                raise ValueError(f"`{name}` must be a timezone-aware datetime.")
+
+        if invite_all and member_ids is not None:
+            raise ValueError("Use either `member_ids` or `invite_all`, not both.")
+
+        if invite_all:
+            # Refresh the cache, so recently added members are invited too.
+            await self.get_groups()
+            group = await self.get_group(group_id)
+            invited_ids = [member["id"] for member in group["members"]]
+        elif member_ids is not None:
+            invited_ids = member_ids
+        else:
+            invited_ids = []
+
+        profile = self.profile or await self.get_profile()
+
+        data: JSONDict = {
+            "heading": heading,
+            "description": description,
+            "spondType": "event",
+            "type": "EVENT",
+            "startTimestamp": self._to_api_timestamp(start),
+            "openEnded": end is None,
+            "commentsDisabled": comments_disabled,
+            "maxAccepted": 0,
+            "rsvpDate": None,
+            "location": None,
+            "owners": [{"id": profile["id"]}],
+            "visibility": "INVITEES",
+            "participantsHidden": False,
+            "autoReminderType": "DISABLED",
+            "matchInfo": None,
+            "autoAccept": False,
+            "attachments": [],
+            "tasks": {"openTasks": [], "assignedTasks": []},
+            "recipients": {
+                "groupMembers": invited_ids,
+                "group": {"id": group_id},
+            },
+        }
+        if end is not None:
+            data["endTimestamp"] = self._to_api_timestamp(end)
+
+        return await self._post_authenticated(f"{self.api_url}sponds", data)
+
+    @staticmethod
+    def _to_api_timestamp(value: datetime) -> str:
+        """Format a timezone-aware datetime as a UTC timestamp for the API,
+        e.g. `2026-11-16T15:00:00.000Z`."""
+        utc = value.astimezone(UTC)
+        return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+
+    @_SpondBase.require_authentication
+    async def invite_to_event(
+        self,
+        uid: str,
+        member_ids: list[str] | None = None,
+        invite_all: bool = False,
+    ) -> JSONDict:
+        """Invite group members to an existing event.
+
+        Invitations are sent immediately. Members who are already invited stay
+        invited. Use either `member_ids` or `invite_all`.
+
+        Spond accepts members who can't respond to events (`respondent` is
+        False in the group's member list), but does not invite them. Check
+        `responses` in the returned event to see who is invited.
+
+        Parameters
+        ----------
+        uid : str
+            UID of the event.
+        member_ids : list[str], optional
+            Member ids to invite (as in `group["members"][i]["id"]`).
+        invite_all : bool, optional
+            Invite every member of the event's group. Defaults to False.
+
+        Returns
+        -------
+        JSONDict
+            The updated event as returned by the Spond API.
+
+        Raises
+        ------
+        ValueError
+            Raised when neither or both of `member_ids` and `invite_all` are
+            given, when a member is not in the event's group, or when the
+            request to the API fails.
+        KeyError
+            Raised when no event with the given id is found.
+        """
+        if invite_all == (member_ids is not None):
+            raise ValueError("Use either `member_ids` or `invite_all`.")
+
+        event = await self.get_event(uid)
+        recipients = event["recipients"]
+        group = recipients["group"]
+        group_member_ids = [member["id"] for member in group["members"]]
+
+        new_ids = group_member_ids if member_ids is None else member_ids
+
+        unknown_ids = [id_ for id_ in new_ids if id_ not in group_member_ids]
+        if unknown_ids:
+            raise ValueError(f"Not members of the event's group: {unknown_ids}")
+
+        # The web client sends the full list of invitees, not only the new ones.
+        invited_ids = self._invited_ids(event)
+        data: JSONDict = {
+            "profiles": recipients.get("profiles", []),
+            "group": {
+                "id": group["id"],
+                "subGroups": [{"id": sub["id"]} for sub in group.get("subGroups", [])],
+            },
+            "groupMembers": [
+                id_ for id_ in group_member_ids if id_ in invited_ids or id_ in new_ids
+            ],
+        }
+        return await self._post_authenticated(
+            f"{self.api_url}sponds/{uid}/recipients", data
+        )
+
+    @staticmethod
+    def _invited_ids(event: JSONDict) -> set[str]:
+        """Return the ids of everyone invited to `event`, whatever they answered."""
+        responses = event["responses"]
+        return {
+            *responses["acceptedIds"],
+            *responses["declinedIds"],
+            *responses["unansweredIds"],
+            *responses["waitinglistIds"],
+            *responses["unconfirmedIds"],
+        }
+
+    @_SpondBase.require_authentication
     async def update_event(self, uid: str, updates: JSONDict) -> JSONDict:
         """Update an existing event by merging changes into the current state.
 
@@ -688,6 +975,91 @@ class Spond(_SpondBase):
         url = f"{self.api_url}sponds/{uid}/export"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
             return await r.read()
+
+    @_SpondBase.require_authentication
+    async def get_lineups(self, uid: str) -> list[JSONDict]:
+        """Retrieve the line-ups set for a match event.
+
+        Line-ups are created in the Spond mobile app. The web client does not
+        render them, but the data is returned by the same consumer API and
+        needs no special headers or client identification.
+
+        Each line-up carries `visibility: "HOSTS_AND_ADMINS_ONLY"`, indicating
+        that line-ups are readable only by an event's hosts and admins.
+
+        Parameters
+        ----------
+        uid : str
+            UID of the event whose line-ups to fetch.
+
+        Returns
+        -------
+        list[JSONDict]
+            One dict per line-up; an event may hold several. Each contains
+            `id`, `spondId`, `name`, `activityType`, `visibility`, `players`
+            and `substitutes`. Empty list if no line-up has been set.
+
+            Entries in `players` always carry normalised pitch coordinates
+            `x` and `y` in the range 0.0-1.0, where `y` runs from the
+            opponent's goal at 0.0 to the team's own goal at 1.0.
+
+            A slot with a player assigned to it also carries a `membershipId`
+            (matching a member `id` from `get_groups()`) and a `playerName`.
+            Both are optional: an unfilled slot in the formation omits
+            `membershipId` entirely, and its `playerName` is an empty string
+            or absent. `substitutes` entries carry `membershipId` and
+            `playerName` on the same optional basis, without coordinates.
+
+            `formationId` is present only when a formation template was
+            applied, and absent when the players were positioned freely.
+            Where present, resolve it against `get_formations()`.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}sponds/{uid}/lineups"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            return await r.json()
+
+    @_SpondBase.require_authentication
+    async def get_formations(self) -> list[JSONDict]:
+        """Retrieve Spond's catalogue of formation templates.
+
+        A static reference list, identical for all groups, used to resolve the
+        `formationId` from `get_lineups()` to a readable formation name. The
+        full response is cached on `self.formations`.
+
+        Returns
+        -------
+        list[JSONDict]
+            One dict per formation, each with `id`, `name` (e.g. `"4-4-2"`),
+            `teamSize`, and a `positions` list of `{name, x, y}` holding the
+            template's default coordinates.
+
+            Note that each position's `name` is a localisation key such as
+            `"lineup_football_goalkeeper"`, not a display string.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}lineups/formations"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            self.formations = await r.json()
+            return self.formations
 
     @_SpondBase.require_authentication
     async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
@@ -800,3 +1172,62 @@ class Spond(_SpondBase):
                     f"Request failed with status {r.status}: {error_details}"
                 )
             return await r.json()
+
+    @_SpondBase.require_authentication
+    async def update_member(self, group_id: str, member: JSONDict) -> JSONDict:
+        """Update member details.
+
+        Subject to authenticated user's access permissions.
+
+        First get the member data with either get_groups() or get_person(),
+        modify some values then write back with this method.
+
+        Parameters
+        ----------
+        group_id : str
+            Group ID of the member
+        member : JSONDict
+            Member data to update
+
+        Returns
+        -------
+        JSONDict
+             The response from the Spond server which is the updated member
+             data on success or an error message on failure.
+        """
+
+        url = f"{self.api_url}group/{group_id}/member"
+        async with self.clientsession.post(
+            url, json=member, headers=self.auth_headers
+        ) as r:
+            return await r.json()
+
+    @_SpondBase.require_authentication
+    async def get_members_xlsx(self, group_id: str) -> bytes:
+        """Get Excel spreadsheet with member details
+
+        An Excel spreadsheet with all member data can be downloaded from the Spond website.
+        This fetches that same Excel file.
+
+        Parameters
+        ----------
+        group_id : str
+            Group ID of the members
+
+        Returns:
+        -------
+            bytes: XLSX binary data
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
+        """
+        url = f"{self.api_url}group/{group_id}/exportMembers"
+        async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
+            return await r.read()

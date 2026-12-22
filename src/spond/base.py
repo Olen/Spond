@@ -15,12 +15,13 @@ Not intended to be instantiated directly — use a subclass.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import json
 from abc import ABC
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import aiohttp
 
@@ -47,6 +48,10 @@ class _SpondBase(ABC):
     and inherit lazy authentication, the `auth_headers` property, the
     `require_authentication` decorator, and the login / SMS 2FA flow.
     """
+
+    # Relative to `api_url`. Overridden where an API family logs in elsewhere.
+    _LOGIN_PATH: ClassVar[str] = "auth2/login"
+    _SUPPORTS_SMS_2FA: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -124,6 +129,7 @@ class _SpondBase(ABC):
         self._challenge_phone: str | None = None
         self._challenge_channel: str | None = None
         self._login_lockout: LoginAttemptsExceeded | None = None
+        self._login_task: asyncio.Task[None] | None = None
         if restored is not None:
             (
                 self._challenge_token,
@@ -188,7 +194,7 @@ class _SpondBase(ABC):
         pending (including one restored with `resume_challenge()` or the
         `challenge_token` constructor argument), or after
         `outOfLoginAttempts`, raises again without contacting the login
-        endpoint.
+        endpoint. Concurrent calls share a single login attempt.
 
         Raises
         ------
@@ -199,13 +205,27 @@ class _SpondBase(ABC):
         AuthenticationError
             The response did not include a usable access token.
         """
+        if self._login_task is None:
+            self._login_task = asyncio.create_task(self._login())
+            self._login_task.add_done_callback(self._clear_login_task)
+        # Shielded, so a cancelled caller does not cancel the login for others.
+        await asyncio.shield(self._login_task)
+
+    def _clear_login_task(self, task: asyncio.Task[None]) -> None:
+        """Allow a new login attempt once the shared one has finished."""
+        self._login_task = None
+        if not task.cancelled():
+            task.exception()  # Avoids a warning if every caller was cancelled.
+
+    async def _login(self) -> None:
+        """Perform the login that concurrent `login()` calls share."""
         self._raise_if_login_blocked()
         pending = self._pending_challenge()
         if pending is not None:
             await self._finish_pending_challenge(pending)
             return
 
-        url = f"{self.api_url}auth2/login"
+        url = f"{self.api_url}{self._LOGIN_PATH}"
         result = await self._post_json(
             url, {"email": self.username, "password": self.password}
         )
@@ -239,6 +259,7 @@ class _SpondBase(ABC):
         TwoFactorRequired
             The verify response is itself a new SMS challenge.
         """
+        self._raise_if_login_blocked()
         if not isinstance(code, str):
             raise AuthenticationError(
                 "SMS verification code must be a string. The current challenge "
@@ -290,8 +311,17 @@ class _SpondBase(ABC):
             )
 
         url = f"{self.api_url}auth2/2fa/resend"
-        result = await self._post_json(url, {"token": self._challenge_token})
+        async with self.clientsession.post(
+            url, json={"token": self._challenge_token}
+        ) as r:
+            status = r.status
+            succeeded = r.ok
+            result = await _read_json_object(r)
         self._raise_if_lockout_response(result)
+        if not succeeded:
+            raise AuthenticationError(
+                f"Resend failed with status {status}. {_diagnostic_text(result)}"
+            )
         if _is_auth_error(result) and not _is_sms_challenge(result):
             raise AuthenticationError(f"Resend failed. {_diagnostic_text(result)}")
         self._apply_challenge_update(result)
@@ -369,11 +399,16 @@ class _SpondBase(ABC):
     ) -> None:
         """Store tokens, or raise the challenge / lockout / generic error."""
         self._raise_if_lockout_response(result)
-        if _access_token_from(result) is not None:
+        if self._access_token_from(result) is not None:
             self._store_tokens(result)
             self._clear_challenge()
             return
         if _is_sms_challenge(result):
+            if not self._SUPPORTS_SMS_2FA:
+                raise AuthenticationError(
+                    "This account uses SMS two-factor authentication, which is "
+                    f"not supported by {type(self).__name__}."
+                )
             self._store_challenge(result)
             pending = self._pending_challenge()
             if pending is None:  # pragma: no cover - store and pending share a check
@@ -438,9 +473,9 @@ class _SpondBase(ABC):
 
     def _store_tokens(self, result: dict) -> None:
         """Save the bearer token and, when present, the refresh token."""
-        access = result["accessToken"]
-        self.token = access["token"]
-        expiration = access.get("expiration")
+        self.token = self._extract_access_token(result)
+        access = result.get("accessToken")
+        expiration = access.get("expiration") if isinstance(access, dict) else None
         self.token_expiration = expiration if isinstance(expiration, str) else None
         refresh = result.get("refreshToken")
         if not isinstance(refresh, dict):
@@ -459,7 +494,17 @@ class _SpondBase(ABC):
             return await _read_json_object(response)
 
     @staticmethod
-    def _extract_access_token(login_result: dict) -> str:
+    def _access_token_from(login_result: dict) -> str | None:
+        """Return the bearer string, or None when the body has no access token."""
+        access = login_result.get("accessToken")
+        if isinstance(access, dict):
+            token = access.get("token")
+            if isinstance(token, str) and token:
+                return token
+        return None
+
+    @classmethod
+    def _extract_access_token(cls, login_result: dict) -> str:
         """Pull the access-token string out of a `/auth2/login` response.
 
         The response shape is
@@ -485,7 +530,7 @@ class _SpondBase(ABC):
             and the `outOfLoginAttempts` lockout are handled before this
             helper runs.
         """
-        token = _access_token_from(login_result)
+        token = cls._access_token_from(login_result)
         if token is not None:
             return token
         raise AuthenticationError(f"Login failed. {_diagnostic_text(login_result)}")
@@ -506,16 +551,6 @@ def _validated_challenge(
     if not isinstance(channel, str) or not channel.strip():
         raise ValueError("challenge channel must be a non-empty string.")
     return token, phone_number, channel
-
-
-def _access_token_from(login_result: dict) -> str | None:
-    """Return the bearer string, or None when the body has no access token."""
-    access = login_result.get("accessToken")
-    if isinstance(access, dict):
-        token = access.get("token")
-        if isinstance(token, str) and token:
-            return token
-    return None
 
 
 def _is_sms_challenge(result: dict) -> bool:
@@ -573,6 +608,8 @@ async def _read_json_object(response: aiohttp.ClientResponse) -> dict:
     try:
         parsed = await response.json(content_type=None)
     except (aiohttp.ContentTypeError, json.JSONDecodeError):
+        return {}
+    if parsed is None:
         return {}
     if not isinstance(parsed, dict):
         raise AuthenticationError(
