@@ -22,30 +22,24 @@ from spond import TwoFactorRequired, spond
 
 async def start_login() -> dict[str, str] | None:
     """Password step. Return a saved challenge, or None when login completed."""
-    s = spond.Spond(username=username, password=password)
-    try:
-        await s.login()
-    except TwoFactorRequired as challenge:
-        return challenge.as_dict()
-    else:
-        print("Logged in without an SMS challenge.")
-        return None
-    finally:
-        await s.clientsession.close()
+    async with spond.Spond(username=username, password=password) as s:
+        try:
+            await s.login()
+        except TwoFactorRequired as challenge:
+            return challenge.as_dict()
+    print("Logged in without an SMS challenge.")
+    return None
 
 
 async def verify_in_new_client(saved: dict[str, str]) -> None:
     """Verify an SMS code for a challenge started in another process."""
-    s = spond.Spond(username=username, password=password)
-    try:
+    async with spond.Spond(username=username, password=password) as s:
         s.resume_challenge(**saved)
         code = input(f"SMS code ({saved['channel']} to {saved['phone_number']}): ")
         await s.login_2fa(code)
         groups = await s.get_groups()
         for group in groups:
             print(group.name)
-    finally:
-        await s.clientsession.close()
 
 
 async def main() -> None:

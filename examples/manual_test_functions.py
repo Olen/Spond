@@ -13,8 +13,6 @@ from config import club_id, password, username
 from spond import club, spond
 from spond.chat import Chat
 
-DUMMY_ID = "DUMMY_ID"
-
 MAX_EVENTS = 10
 MAX_CHATS = 10
 MAX_POSTS = 10
@@ -22,10 +20,13 @@ MAX_TRANSACTIONS = 10
 
 
 async def main() -> None:
+    async with spond.Spond(username=username, password=password) as s:
+        await show_spond(s)
+    async with club.SpondClub(username=username, password=password) as sc:
+        await show_club(sc)
 
-    # SPOND
-    s = spond.Spond(username=username, password=password)
 
+async def show_spond(s: spond.Spond) -> None:
     # Profile
     print("\nGetting profile...")
     profile = await s.get_profile()
@@ -76,10 +77,8 @@ async def main() -> None:
         temp_file.write(data)
         print(f"Check out {temp_file.name}")
 
-    await s.clientsession.close()
 
-    # SPOND CLUB
-    sc = club.SpondClub(username=username, password=password)
+async def show_club(sc: club.SpondClub) -> None:
     print(f"\nGetting up to {MAX_TRANSACTIONS} transactions...")
 
     # Transactions
@@ -90,8 +89,6 @@ async def main() -> None:
     print(f"{len(transactions)} transactions:")
     for i, t in enumerate(transactions):
         print(f"[{i}] {t}")
-
-    await sc.clientsession.close()
 
 
 def _chat_summary(chat: Chat) -> str:
