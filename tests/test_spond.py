@@ -2467,17 +2467,16 @@ class TestTokenReuse:
 
 
 class TestAuthenticationDecoratorSession:
-    """2FA must leave the session open. Lockout must not log in again."""
+    """The client can be used again after a failed login, but not in a lockout."""
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
-    async def test_api_call__two_factor_leaves_session_open_and_does_not_retry(
+    async def test_api_call__two_factor_does_not_log_in_again(
         self, mock_post: MagicMock, mock_get: MagicMock
     ) -> None:
         mock_post.return_value = _json_cm(SMS_CHALLENGE)
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.clientsession.close = AsyncMock()  # type: ignore[method-assign]
 
         with pytest.raises(TwoFactorRequired):
             await s.get_event("ID1")
@@ -2486,7 +2485,6 @@ class TestAuthenticationDecoratorSession:
 
         mock_post.assert_called_once()
         mock_get.assert_not_called()
-        s.clientsession.close.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -2520,7 +2518,7 @@ class TestAuthenticationDecoratorSession:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
-    async def test_api_call__rejected_code_keeps_session_for_retry(
+    async def test_api_call__rejected_code_can_be_retried(
         self, mock_post: MagicMock, mock_get: MagicMock
     ) -> None:
         mock_post.side_effect = [
@@ -2538,12 +2536,10 @@ class TestAuthenticationDecoratorSession:
             return "000000"
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD, two_factor_code=provide)
-        s.clientsession.close = AsyncMock()  # type: ignore[method-assign]
 
         with pytest.raises(AuthenticationError, match="Invalid code"):
             await s.get_event("ID1")
 
-        s.clientsession.close.assert_not_called()
         mock_get.assert_not_called()
 
         await s.login_2fa("123456")
@@ -2559,14 +2555,13 @@ class TestAuthenticationDecoratorSession:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
-    async def test_api_call__lockout_closes_session_and_does_not_retry(
+    async def test_api_call__lockout_does_not_log_in_again(
         self, mock_post: MagicMock, mock_get: MagicMock
     ) -> None:
         mock_post.return_value = _json_cm(
             {"errorKey": "outOfLoginAttempts", "errorCode": 1002}
         )
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.clientsession.close = AsyncMock()  # type: ignore[method-assign]
 
         with pytest.raises(LoginAttemptsExceeded):
             await s.get_event("ID1")
@@ -2575,18 +2570,34 @@ class TestAuthenticationDecoratorSession:
 
         mock_post.assert_called_once()
         mock_get.assert_not_called()
-        s.clientsession.close.assert_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (401, {"message": "Wrong password"}),
+            (429, {"message": "Too many requests"}),
+            (403, []),
+        ],
+    )
+    @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
-    async def test_api_call__bad_password_closes_session(
-        self, mock_post: MagicMock
+    async def test_api_call__works_after_a_failed_login(
+        self,
+        mock_post: MagicMock,
+        mock_get: MagicMock,
+        status: int,
+        body: JSONDict | list[JSONDict],
     ) -> None:
-        mock_post.return_value = _json_cm({"error": "Invalid credentials"})
+        refused = _json_cm(body)
+        refused.response.ok = False
+        refused.response.status = status
+        mock_post.side_effect = [refused, _json_cm(LOGIN_SUCCESS)]
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.clientsession.close = AsyncMock()  # type: ignore[method-assign]
 
-        with pytest.raises(AuthenticationError, match="Invalid credentials"):
+        with pytest.raises(AuthenticationError):
             await s.get_groups()
-
-        s.clientsession.close.assert_awaited()
+        assert not s.clientsession.closed
+        assert await s.get_groups() == []
+        await s.clientsession.close()

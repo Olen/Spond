@@ -92,7 +92,7 @@ class _SpondBase(ABC):
             Called with the `TwoFactorRequired` challenge when SMS
             verification is required. May be synchronous or async; return
             the SMS code. When omitted, `login()` raises `TwoFactorRequired`
-            and leaves the session open for `login_2fa()`.
+            so the code can be submitted with `login_2fa()`.
         """
         self.username = username
         self.password = password
@@ -125,30 +125,14 @@ class _SpondBase(ABC):
         """Decorator that calls `self.login()` before invoking `func` if the
         client is not yet authenticated.
 
-        `TwoFactorRequired` propagates with the session left open so the
-        caller can `login_2fa()`. While a challenge is pending, a later
-        decorated call does not post the password again.
-
-        On other `AuthenticationError`s (bad password, account lockout), the
-        underlying aiohttp session is closed before re-raising. A wrong SMS
-        code leaves the challenge in place and does not close the session,
-        so `login_2fa()` can be tried again without a new SMS.
+        The session stays open if the login fails, so the call can be tried
+        again.
         """
 
         @functools.wraps(func)
         async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
-                try:
-                    await self.login()
-                except TwoFactorRequired:
-                    raise
-                except AuthenticationError as e:
-                    # A rejected SMS code keeps the challenge. Closing the
-                    # session here would force a new password login, and
-                    # that login sends another SMS.
-                    if not self._challenge_token and not self.clientsession.closed:
-                        await self.clientsession.close()
-                    raise e
+                await self.login()
             return await func(self, *args, **kwargs)
 
         return wrapper
