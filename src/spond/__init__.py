@@ -5,9 +5,8 @@ messaging access, and `spond.club.SpondClub` for the Spond Club finance API.
 
 Accounts without two-factor authentication log in with email and password.
 Accounts with SMS two-factor authentication raise `TwoFactorRequired` from
-`login()`; submit the code with `login_2fa()`. Repeated password logins are
-not used to obtain a new code, because Spond sends a fresh SMS each time and
-locks the account (`LoginAttemptsExceeded`) after too many attempts.
+`login()`; submit the code with `login_2fa()`. Too many logins lock the
+account (`LoginAttemptsExceeded`).
 """
 
 from collections.abc import Awaitable, Callable
@@ -47,19 +46,16 @@ class TwoFactorRequired(AuthenticationError):
     The same challenge is stored on the client. Submit the code with
     `login_2fa()`; request another SMS with `resend_2fa()`.
 
-    Calling `login()` again while this challenge is pending does **not**
-    repeat the password request. Spond starts a new challenge and sends
-    another SMS on every password login, and enough of those lock the
-    account.
+    Calling `login()` again while this challenge is pending raises it again,
+    without sending the password or a new SMS. If the challenge has expired,
+    create a new client to start over.
 
     The challenge token and phone number are available as attributes.
     They are omitted from the exception message so a log of the message
     does not record them.
 
     `as_dict()` returns the same fields as a JSON-serialisable dict. Pass
-    that dict to `resume_challenge()` on a new client, or to the
-    `challenge_token` / `challenge_phone` / `challenge_channel` constructor
-    arguments, then `login_2fa(code)`. Neither path posts the password again.
+    them to `resume_challenge()` on a new client to continue there.
 
     Attributes
     ----------
@@ -79,8 +75,8 @@ class TwoFactorRequired(AuthenticationError):
         self.phone_number = phone_number
         self.channel = channel
         super().__init__(
-            "SMS verification required. Submit the code with login_2fa(). "
-            "Do not call login() again; that sends a new SMS."
+            "SMS verification required. Submit the code with login_2fa(), "
+            "or ask for a new one with resend_2fa()."
         )
 
     def as_dict(self) -> dict[str, str]:
@@ -107,8 +103,8 @@ class LoginAttemptsExceeded(AuthenticationError):
     """Spond has locked the account after too many login attempts.
 
     The API reports this as ``errorKey`` ``outOfLoginAttempts`` (code 1002).
-    Further calls to `login()`, `resend_2fa()`, and `refresh_access_token()`
-    on this client re-raise this error and do not contact the API. Create a
+    Further calls to `login()`, `login_2fa()`, `resend_2fa()` and
+    `refresh_access_token()` on this client re-raise this error and do not contact the API. Create a
     new client after the lock expires.
 
     Attributes
