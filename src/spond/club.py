@@ -47,6 +47,9 @@ class SpondClub(_SpondBase):
     _LOGIN_PATH: ClassVar[str] = "login"
     # It is not known whether the club API has endpoints for SMS codes.
     _SUPPORTS_SMS_2FA: ClassVar[bool] = False
+    _NOT_SUPPORTED: ClassVar[str] = (
+        "SpondClub does not support SMS codes or refresh tokens."
+    )
 
     def __init__(
         self, username: str, password: str, *, access_token: str | None = None
@@ -80,6 +83,24 @@ class SpondClub(_SpondBase):
             return token
         return None
 
+    async def login_2fa(self, code: str) -> None:
+        """Not supported by the club API."""
+        raise NotImplementedError(self._NOT_SUPPORTED)
+
+    async def resend_2fa(self) -> None:
+        """Not supported by the club API."""
+        raise NotImplementedError(self._NOT_SUPPORTED)
+
+    def resume_challenge(
+        self, token: str, phone_number: str, channel: str = "sms"
+    ) -> None:
+        """Not supported by the club API."""
+        raise NotImplementedError(self._NOT_SUPPORTED)
+
+    async def refresh_access_token(self) -> None:
+        """Not supported by the club API."""
+        raise NotImplementedError(self._NOT_SUPPORTED)
+
     @_SpondBase.require_authentication
     async def get_transactions(
         self, club_id: str, skip: int | None = None, max_items: int = 100
@@ -87,16 +108,9 @@ class SpondClub(_SpondBase):
         """Retrieve transactions/payments for a Spond Club.
 
         Spond's transactions endpoint returns at most 25 records per request,
-        so this method paginates internally (via recursion on `skip`) until
-        either `max_items` is reached or the server returns an empty page.
-
-        **Caching caveat**: results accumulate on `self.transactions` and
-        the cache is **not** keyed by `club_id` — calling this method again
-        with a different `club_id` on the same instance will append that
-        club's transactions to the same list, mixing the two. If you query
-        multiple clubs from one client, reset the cache between calls
-        (`sc.transactions = None`) or use a fresh `SpondClub` instance per
-        club.
+        so this method fetches several pages, until either `max_items` is
+        reached or the server returns an empty page. The result is cached on
+        `self.transactions`, and replaced by the next call.
 
         Each transaction dict typically includes at least `id`, `paidAt`,
         `paymentName`, and `paidByName`. See `examples/transactions.py` for
@@ -109,44 +123,35 @@ class SpondClub(_SpondBase):
             `groupId` used elsewhere in the Spond API — find it in the URL
             of the Spond Club web UI.
         skip : int, optional
-            Pagination cursor (number of records to skip). Normally left as
-            `None`; the method increments it itself on recursive calls. Only
-            override if you know what you're doing.
+            Number of transactions to skip, counted from the first. Defaults
+            to none.
         max_items : int, optional
             Stop fetching once at least this many transactions are
-            accumulated. Defaults to 100. The final list may be slightly
+            fetched. Defaults to 100. The final list may be slightly
             longer than `max_items` since the server returns pages of 25.
 
         Returns
         -------
         list[JSONDict]
-            All transactions accumulated so far (across recursive page
-            fetches). Empty list if the club has no transactions.
+            The transactions. Empty list if the club has none.
 
         Raises
         ------
         ValueError
             Raised when the request to the API fails.
         """
-        if self.transactions is None:
-            self.transactions = []
-
         url = f"{self.api_url}transactions"
-        params = None if skip is None else {"skip": skip}
         headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
+        transactions: list[JSONDict] = []
 
-        async with self._request("get", url, headers=headers, params=params) as r:
-            t = await r.json()
+        while len(transactions) < max_items:
+            params = None if skip is None else {"skip": skip}
+            async with self._request("get", url, headers=headers, params=params) as r:
+                page = await r.json()
+            if not page:
+                break
+            transactions.extend(page)
+            skip = (skip or 0) + len(page)
 
-        if len(t) == 0:
-            return self.transactions
-
-        self.transactions.extend(t)
-        if len(self.transactions) < max_items:
-            return await self.get_transactions(
-                club_id=club_id,
-                skip=len(t) if skip is None else skip + len(t),
-                max_items=max_items,
-            )
-
-        return self.transactions
+        self.transactions = transactions
+        return transactions

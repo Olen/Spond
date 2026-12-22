@@ -68,9 +68,6 @@ class _SpondBase(ABC):
         access_token: str | None = None,
         refresh_token: str | None = None,
         two_factor_code: TwoFactorCodeProvider | None = None,
-        challenge_token: str | None = None,
-        challenge_phone: str | None = None,
-        challenge_channel: str = "sms",
     ) -> None:
         """Initialise credentials and open the aiohttp session.
 
@@ -95,33 +92,8 @@ class _SpondBase(ABC):
             Called with the `TwoFactorRequired` challenge when SMS
             verification is required. May be synchronous or async; return
             the SMS code. When omitted, `login()` raises `TwoFactorRequired`
-            and leaves the session open for `login_2fa()`.
-        challenge_token : str, optional
-            SMS challenge token saved from `TwoFactorRequired.as_dict()`.
-            Requires `challenge_phone`. The password is not sent; call
-            `login_2fa()` with the SMS code.
-        challenge_phone : str, optional
-            `phoneNumber` from that same challenge. Requires
-            `challenge_token`.
-        challenge_channel : str, optional
-            Delivery channel for a restored challenge. Defaults to ``"sms"``.
-
-        Raises
-        ------
-        ValueError
-            Only one of `challenge_token` and `challenge_phone` was passed,
-            or a restored challenge value is blank.
+            so the code can be submitted with `login_2fa()`.
         """
-        if (challenge_token is None) != (challenge_phone is None):
-            raise ValueError(
-                "challenge_token and challenge_phone must both be set "
-                "to resume an SMS challenge."
-            )
-        restored = None
-        if challenge_token is not None and challenge_phone is not None:
-            restored = _validated_challenge(
-                challenge_token, challenge_phone, challenge_channel
-            )
         self.username = username
         self.password = password
         self.api_url = api_url
@@ -136,12 +108,6 @@ class _SpondBase(ABC):
         self._challenge_channel: str | None = None
         self._login_lockout: LoginAttemptsExceeded | None = None
         self._login_task: asyncio.Task[None] | None = None
-        if restored is not None:
-            (
-                self._challenge_token,
-                self._challenge_phone,
-                self._challenge_channel,
-            ) = restored
 
     @property
     def auth_headers(self) -> dict[str, str]:
@@ -159,30 +125,14 @@ class _SpondBase(ABC):
         """Decorator that calls `self.login()` before invoking `func` if the
         client is not yet authenticated.
 
-        `TwoFactorRequired` propagates with the session left open so the
-        caller can `login_2fa()`. While a challenge is pending, a later
-        decorated call does not post the password again.
-
-        On other `AuthenticationError`s (bad password, account lockout), the
-        underlying aiohttp session is closed before re-raising. A wrong SMS
-        code leaves the challenge in place and does not close the session,
-        so `login_2fa()` can be tried again without a new SMS.
+        The session stays open if the login fails, so the call can be tried
+        again.
         """
 
         @functools.wraps(func)
         async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
-                try:
-                    await self.login()
-                except TwoFactorRequired:
-                    raise
-                except AuthenticationError as e:
-                    # A rejected SMS code keeps the challenge. Closing the
-                    # session here would force a new password login, and
-                    # that login sends another SMS.
-                    if not self._challenge_token and not self.clientsession.closed:
-                        await self.clientsession.close()
-                    raise e
+                await self.login()
             return await func(self, *args, **kwargs)
 
         return wrapper
@@ -218,7 +168,7 @@ class _SpondBase(ABC):
     async def login(self) -> None:
         """Authenticate against the Spond API and store the access token.
 
-        Posts ``{"email", "password"}`` to ``auth2/login`` once. Called
+        Posts ``{"email", "password"}`` to the login endpoint once. Called
         automatically by the `require_authentication` decorator.
 
         Accounts without SMS two-factor authentication receive an
@@ -227,10 +177,10 @@ class _SpondBase(ABC):
         submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is raised.
 
         This method does not retry. A second call while a challenge is
-        pending (including one restored with `resume_challenge()` or the
-        `challenge_token` constructor argument), or after
+        pending (including one restored with `resume_challenge()`), or after
         `outOfLoginAttempts`, raises again without contacting the login
-        endpoint. Concurrent calls share a single login attempt.
+        endpoint. Create a new client to start over, for example when the
+        challenge has expired. Concurrent calls share a single login attempt.
 
         Raises
         ------
@@ -240,6 +190,9 @@ class _SpondBase(ABC):
             The account is locked (`outOfLoginAttempts`, code 1002).
         AuthenticationError
             The response did not include a usable access token.
+        ValueError
+            The request failed, for example during an outage at Spond. The
+            client can be used again.
         """
         if self._login_task is None:
             self._login_task = asyncio.create_task(self._login())
@@ -273,13 +226,12 @@ class _SpondBase(ABC):
         Posts ``{"token", "code", "phoneNumber"}`` to ``auth2/2fa/verify``.
         `phoneNumber` is the value from the challenge, not a number supplied
         by the caller. The challenge may be the one `login()` just started
-        or one restored with `resume_challenge()` / `challenge_token`.
+        or one restored with `resume_challenge()`.
         On success, stores the access token (and refresh token, when
         returned) the same way `login()` does.
 
         A rejected code leaves the challenge in place. Call `login_2fa()`
-        again, or `resend_2fa()` for a new SMS. Do not call `login()` to
-        retry: that starts a new challenge and sends another SMS.
+        again, or `resend_2fa()` for a new SMS.
 
         Parameters
         ----------
@@ -528,7 +480,15 @@ class _SpondBase(ABC):
     async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON and return the object body, or ``{}`` when there is none."""
         async with self.clientsession.post(url, json=payload) as response:
-            return await _read_json_object(response)
+            # The body is left out of the errors, as it may contain tokens.
+            outage = f"Login request failed with status {response.status}."
+            if not response.ok and response.status >= 500:
+                raise ValueError(outage)
+            result = await _read_json_object(response)
+            # Spond explains a refused login in the body.
+            if not response.ok and not result:
+                raise ValueError(outage)
+            return result
 
     @staticmethod
     def _access_token_from(login_result: JSONDict) -> str | None:

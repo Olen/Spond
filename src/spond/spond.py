@@ -32,13 +32,10 @@ class Spond(_SpondBase):
     Accounts with SMS two-factor authentication do not receive an access
     token from the password step. That call raises `TwoFactorRequired`
     (or, if `two_factor_code` was passed, submits the code it returns).
-    Finish the login with `await login_2fa(code)`. Do not call `login()`
-    again to obtain a new SMS — use `resend_2fa()`. Too many password
-    logins lock the account (`LoginAttemptsExceeded`). A challenge can be
-    continued in another process with `resume_challenge()` or the
-    `challenge_token` and `challenge_phone` constructor arguments, then
-    `login_2fa()`, without posting the password again. Accounts without
-    SMS two-factor authentication are unchanged.
+    Finish the login with `await login_2fa(code)`, or ask for a new SMS with
+    `resend_2fa()`. Too many logins lock the account
+    (`LoginAttemptsExceeded`). A login can be continued in another process
+    with `resume_challenge()`.
 
     Several `get_*` methods cache their last response on the instance
     (`self.groups`, `self.events`, `self.posts`, `self.messages`,
@@ -89,9 +86,6 @@ class Spond(_SpondBase):
         access_token: str | None = None,
         refresh_token: str | None = None,
         two_factor_code: TwoFactorCodeProvider | None = None,
-        challenge_token: str | None = None,
-        challenge_phone: str | None = None,
-        challenge_channel: str = "sms",
     ) -> None:
         """Construct a Spond client.
 
@@ -118,13 +112,6 @@ class Spond(_SpondBase):
             Receives the `TwoFactorRequired` challenge and returns the SMS
             code (sync or async). When omitted, `login()` raises
             `TwoFactorRequired`.
-        challenge_token : str, optional
-            Saved SMS challenge token (`TwoFactorRequired.as_dict()`).
-            Pass `challenge_phone` as well. Does not log in by itself.
-        challenge_phone : str, optional
-            Saved `phoneNumber` for that challenge.
-        challenge_channel : str, optional
-            Saved delivery channel. Defaults to ``"sms"``.
         """
         super().__init__(
             username,
@@ -133,9 +120,6 @@ class Spond(_SpondBase):
             access_token=access_token,
             refresh_token=refresh_token,
             two_factor_code=two_factor_code,
-            challenge_token=challenge_token,
-            challenge_phone=challenge_phone,
-            challenge_channel=challenge_channel,
         )
         self._chat_url: str | None = None
         self._auth: str | None = None
@@ -706,12 +690,6 @@ class Spond(_SpondBase):
         Filters can narrow by group/subgroup, by start/end timestamp window,
         and by visibility (scheduled, hidden). The full response is cached on
         `self.events`.
-
-        Note: `get_event(uid)` looks up events via this method's cache, so
-        it inherits these defaults — an event that doesn't appear in the
-        first `max_events` results or is excluded by `include_scheduled=False`
-        is unreachable through `get_event()`. If you need broader visibility,
-        call this method directly with appropriate filters.
 
         Parameters
         ----------
@@ -1327,9 +1305,10 @@ class Spond(_SpondBase):
         group_id : str
             Group ID of the members
 
-        Returns:
+        Returns
         -------
-            bytes: XLSX binary data
+        bytes
+            XLSX binary data.
 
         Raises
         ------
