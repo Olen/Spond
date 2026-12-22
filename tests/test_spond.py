@@ -324,6 +324,23 @@ class TestEventMethods:
         )
         assert response == mock_response_data
 
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_update_member__api_error_raises(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        mock_post.return_value.__aenter__.return_value.ok = False
+        mock_post.return_value.__aenter__.return_value.status = 403
+        mock_post.return_value.__aenter__.return_value.text = AsyncMock(
+            return_value="Forbidden"
+        )
+
+        with pytest.raises(ValueError, match="403"):
+            await s.update_member(group_id="GID1", member={"id": "M1"})
+        await s.clientsession.close()
+
 
 class TestGroupMethods:
     @pytest.fixture
@@ -470,6 +487,23 @@ class TestExportMethod:
             },
         )
         assert data == mock_binary
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_export__api_error_raises(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        mock_get.return_value.__aenter__.return_value.ok = False
+        mock_get.return_value.__aenter__.return_value.status = 403
+        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
+            return_value="Forbidden"
+        )
+
+        with pytest.raises(ValueError, match="403"):
+            await s.get_event_attendance_xlsx(uid="ID1")
+        await s.clientsession.close()
 
 
 class TestExportMembersMethod:
