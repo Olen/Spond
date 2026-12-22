@@ -172,7 +172,7 @@ class SaveableModel(ConnectedModel):
             if name in keep:
                 extra[name] = value
         self.__pydantic_extra__ = extra
-        self._unexpected = other._unexpected
+        self._unexpected = other._unexpected | (self._unexpected & keep)
 
         kept_as_set = self.model_fields_set & keep
         self.__pydantic_fields_set__ = (other.model_fields_set - keep) | kept_as_set

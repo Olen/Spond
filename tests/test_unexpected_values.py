@@ -225,3 +225,24 @@ async def test_invite__raises_when_there_are_no_readable_responses(
         pytest.raises(SpondError, match="invited"),
     ):
         await event.invite(["M2"])
+
+
+@pytest.mark.asyncio
+async def test_field_edited_during_a_save_can_still_not_be_saved(
+    client: Spond, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    location = {"address": "Street", "postalCode": 150}
+    with pytest.warns(UnexpectedValueWarning):
+        event = event_from_api({"id": "E1", "location": location}, client)
+
+    async def edit_during_save(client: Spond, changes: JSONDict) -> JSONDict:
+        assert event.location is not None
+        event.location.address = "New street"
+        readable = {"address": "Street", "postalCode": "0150"}
+        return {"id": "E1", "heading": "New", "location": readable}
+
+    monkeypatch.setattr(Event, "_send_changes", staticmethod(edit_during_save))
+    await event.update(heading="New")
+
+    with pytest.raises(SpondError, match="location"):
+        await event.save()
