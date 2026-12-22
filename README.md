@@ -114,6 +114,8 @@ These errors are all a `SpondError`, and can be imported from `spond`:
 - `ChangesNotSavedError`: Spond ignored some of the changes in a `save()`.
 - `AuthenticationError`: the login failed.
 
+If Spond sends a value of another type than expected, the field is left empty, and you get an `UnexpectedValueWarning` with the name of the field. The rest works as usual, but that field can't be saved, since that could delete the value at Spond. Please [open an issue](https://github.com/Olen/Spond/issues) if you see one.
+
 Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
 
 ## Making changes

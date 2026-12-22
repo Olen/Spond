@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import Field
 
-from . import JSONDict
+from . import JSONDict, SpondError
 from ._model import SpondModel, Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
@@ -218,6 +218,8 @@ class Event(SaveableModel):
             member is not in the event's group.
         SpondAPIError
             The request failed.
+        SpondError
+            It is unclear who is already invited, see `UnexpectedValueWarning`.
         """
         if invite_all and member_uids is not None:
             raise ValueError("Use either `member_uids` or `invite_all`, not both.")
@@ -226,6 +228,11 @@ class Event(SaveableModel):
 
         client = self._connected_client
         current = await client.get_event(self.uid)
+        problems = current.responses._unexpected
+        if "responses" in current._unexpected and problems != {"decline_messages"}:
+            raise SpondError(
+                "Can't invite, since it is unclear who is already invited."
+            )
         group = current.recipients["group"]
         group_member_uids = [member["id"] for member in group["members"]]
         new_uids = group_member_uids if member_uids is None else member_uids

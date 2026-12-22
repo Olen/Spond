@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from pydantic import PrivateAttr
 
-from . import ChangesNotSavedError, JSONDict
+from . import ChangesNotSavedError, JSONDict, SpondError
 from ._model import SpondModel
 
 if TYPE_CHECKING:
@@ -78,6 +78,9 @@ class SaveableModel(ConnectedModel):
             correct them and try again.
         ChangesNotSavedError
             Spond accepted the request, but ignored some of the changes.
+        SpondError
+            A changed field had an unexpected value from Spond, see
+            `UnexpectedValueWarning`. Saving it could delete that value.
         """
         client = self._connected_client
         changes = self._changes()
@@ -146,20 +149,17 @@ class SaveableModel(ConnectedModel):
         for name, value in self._contents().items():
             if value == self._saved.get(name):
                 continue
+            if self._python_name(name) in self._unexpected:
+                raise SpondError(
+                    f"{self._python_name(name)!r} can't be saved, since Spond has a "
+                    f"value there that this library doesn't understand."
+                )
             if name in without_defaults:
                 changes[name] = without_defaults[name]
             else:
                 # A list or dictionary that was missing, and is changed in place.
                 changes[name] = value
         return changes
-
-    @classmethod
-    def _python_name(cls, api_name: str) -> str:
-        """Return the name of the field that Spond calls `api_name`."""
-        for name, field in cls.model_fields.items():
-            if field.alias == api_name:
-                return name
-        return api_name
 
     def _take_over(self, other: Self, keep: set[str]) -> None:
         """Replace the contents with those of `other`, except the fields in `keep`."""
@@ -172,6 +172,7 @@ class SaveableModel(ConnectedModel):
             if name in keep:
                 extra[name] = value
         self.__pydantic_extra__ = extra
+        self._unexpected = other._unexpected | (self._unexpected & keep)
 
         kept_as_set = self.model_fields_set & keep
         self.__pydantic_fields_set__ = (other.model_fields_set - keep) | kept_as_set

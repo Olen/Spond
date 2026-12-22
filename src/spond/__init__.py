@@ -24,6 +24,7 @@ from .exceptions import SpondAPIError as SpondAPIError
 from .exceptions import SpondError as SpondError
 from .exceptions import SpondNotFoundError as SpondNotFoundError
 from .exceptions import TwoFactorRequired as TwoFactorRequired
+from .exceptions import UnexpectedValueWarning as UnexpectedValueWarning
 
 JSONDict: TypeAlias = dict[str, Any]
 """Simple alias for type hinting `dict`s that can be passed to/from JSON-handling functions."""

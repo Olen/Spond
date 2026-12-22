@@ -53,6 +53,7 @@
 - **`post.delete()`:** delete a post.
 - **`get_posts(polls=True)`:** read polls.
 - **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
+- **`UnexpectedValueWarning`:** if Spond sends a value of another type than expected, that field is left empty, and you get this warning. The rest works as usual.
 - **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
 
 ## 1.3.0

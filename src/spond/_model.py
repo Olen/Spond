@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import warnings
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Self
 
@@ -10,12 +12,16 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     PlainSerializer,
+    PrivateAttr,
     ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     WrapValidator,
 )
 from pydantic.alias_generators import to_camel
+
+from . import UnexpectedValueWarning
+from ._unexpected import Path, remove_unexpected_values, without_nested_paths
 
 if TYPE_CHECKING:
     from . import JSONDict
@@ -43,10 +49,67 @@ class SpondModel(BaseModel):
         hide_input_in_errors=True,  # Keeps personal details out of logs.
     )
 
+    _unexpected: set[str] = PrivateAttr(default_factory=set)
+    """Names of the fields that are empty, or have an empty part, because Spond
+    sent a value of another type than expected."""
+
     @classmethod
     def from_api(cls, data: JSONDict) -> Self:
-        """Create an object from what Spond has sent."""
-        return cls.model_validate(data, context=_FROM_API)
+        """Create an object from what Spond has sent.
+
+        Fields with an unexpected type are left empty, with a warning. Only a
+        missing `id`, or another value that is always needed, raises an error.
+        """
+        try:
+            return cls.model_validate(data, context=_FROM_API)
+        except ValidationError:
+            if not isinstance(data, dict):
+                raise
+
+        problems = {}
+        data = copy.deepcopy(data)
+        while True:
+            try:
+                instance = cls.model_validate(data, context=_FROM_API)
+                break
+            except ValidationError as error:
+                removed = remove_unexpected_values(data, error)
+                if not removed:
+                    raise
+                problems.update(removed)
+
+        problems = without_nested_paths(problems)
+        messages = set()
+        for path, problem in problems.items():
+            instance._mark_as_unexpected(path)
+            names = [part for part in path if isinstance(part, str)]
+            messages.add(f"{'.'.join([cls.__name__, *names])}: {problem}")
+        for message in sorted(messages):
+            warnings.warn(
+                f"Spond sent an unexpected value, which is left empty. {message}",
+                UnexpectedValueWarning,
+                stacklevel=2,
+            )
+        return instance
+
+    def _mark_as_unexpected(self, path: Path) -> None:
+        """Remember the field at `path`, here and on the objects on the way to it."""
+        name = self._python_name(str(path[0]))
+        self._unexpected.add(name)
+        value = getattr(self, name)
+        for index, part in enumerate(path[1:], start=1):
+            if isinstance(value, SpondModel):
+                value._mark_as_unexpected(path[index:])
+                return
+            value = value[part]
+
+    @classmethod
+    def _python_name(cls, api_name: str) -> str:
+        """Return the name of the field that Spond calls `api_name`."""
+        for name, field in cls.model_fields.items():
+            if field.alias == api_name:
+                return name
+        return api_name
 
     def __repr__(self) -> str:
         # The default has all the contents, which may be personal details.
