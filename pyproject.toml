@@ -1,6 +1,6 @@
 [project]
 name = "spond"
-version = "1.3.0b1"
+version = "2.0.0b1"
 description = "Simple, unofficial library with some example scripts to access data from the Spond API."
 authors = [
     {name = "Ola Thoresen", email = "ola@nytt.no"}
