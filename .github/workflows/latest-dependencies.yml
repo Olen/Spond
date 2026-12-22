@@ -1,0 +1,40 @@
+# The main workflow tests with the lowest supported dependencies.
+# This one gives an early warning if a new version breaks something.
+
+name: Latest dependencies
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"  # Every Monday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v7
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        # Install a specific version of uv
+        version: "0.13.0"
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.15"
+
+    - name: Install the newest dependencies
+      run: uv sync --upgrade --resolution highest
+
+    - name: Show versions
+      run: uv pip list
+
+    - name: Test with pytest
+      run: uv run --no-sync pytest
