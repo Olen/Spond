@@ -122,6 +122,9 @@ Generates a csv-file for each event between `from_date` and `to_date` with atten
 ### transactions.py
 Generates a csv-file for transactions / payments appeared in [Spond Club](https://www.spond.com/spond-club-overview/) > Finance > Payments.
 
+### update_member.py
+Changes the value of a custom field for one member of a group. Set `group_id` in `config.py` first.
+
 ### manual_test_functions.py
 Demonstrates most `get...()` methods.
 

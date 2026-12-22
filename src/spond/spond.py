@@ -920,9 +920,19 @@ class Spond(_SpondBase):
             data = await s.get_event_attendance_xlsx(uid)
             pathlib.Path(f"{uid}.xlsx").write_bytes(data)
             ```
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}sponds/{uid}/export"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.read()
 
     @_SpondBase.require_authentication
@@ -1141,14 +1151,23 @@ class Spond(_SpondBase):
         Returns
         -------
         JSONDict
-             The response from the Spond server which is the updated member
-             data on success or an error message on failure.
+            The updated member data as returned by the Spond API.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
 
         url = f"{self.api_url}group/{group_id}/member"
         async with self.clientsession.post(
             url, json=member, headers=self.auth_headers
         ) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.json()
 
     @_SpondBase.require_authentication
