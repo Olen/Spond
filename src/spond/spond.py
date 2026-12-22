@@ -866,8 +866,9 @@ class Spond(_SpondBase):
         uid : str
             UID of the event to update.
         updates : JSONDict
-            Mapping of keys to new values. Only keys present in
-            `_EVENT_TEMPLATE` are honoured. Example:
+            Mapping of keys to new values. Fields that are left out, or set
+            to `None`, keep their current value. Use an empty value such as
+            `""` or `[]` to clear a field. Example:
 
             ```python
             await s.update_event(uid, {"description": "New description"})
@@ -878,16 +879,30 @@ class Spond(_SpondBase):
         JSONDict
             The Spond API response from the POST — the updated event as
             persisted server-side.
+
+        Raises
+        ------
+        ValueError
+            Raised when `updates` has a key that can't be updated. Use
+            `invite_to_event()` to add recipients.
+        KeyError
+            Raised when no event with the given id is found.
         """
+        if "recipients" in updates:
+            raise ValueError("Use `invite_to_event()` to add recipients.")
+        unknown_keys = sorted(set(updates) - set(self._EVENT_TEMPLATE))
+        if unknown_keys:
+            raise ValueError(f"These keys can't be updated: {unknown_keys}")
+
         event = await self._get_entity(self._EVENT, uid)
         url = f"{self.api_url}sponds/{uid}"
 
         base_event = self._EVENT_TEMPLATE.copy()
         for key in base_event:
-            if event.get(key) is not None and not updates.get(key):
-                base_event[key] = event[key]
-            elif updates.get(key) is not None:
+            if updates.get(key) is not None:
                 base_event[key] = updates[key]
+            elif event.get(key) is not None:
+                base_event[key] = event[key]
 
         async with self.clientsession.post(
             url, json=base_event, headers=self.auth_headers
