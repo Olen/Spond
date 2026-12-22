@@ -9,6 +9,7 @@ from pydantic import Field
 
 from . import JSONDict
 from ._model import SpondModel
+from ._saveable import ConnectedModel
 
 
 class Message(SpondModel):
@@ -28,7 +29,7 @@ class Message(SpondModel):
     reactions: JSONDict = Field(default_factory=dict)
 
 
-class Chat(SpondModel):
+class Chat(ConnectedModel):
     """A chat with one or more people."""
 
     uid: str = Field(alias="id")
@@ -46,3 +47,15 @@ class Chat(SpondModel):
 
     def __str__(self) -> str:
         return f"Chat(uid={self.uid!r}, name={self.name!r})"
+
+    async def send(self, text: str) -> None:
+        """Send a message in this chat.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
+        """
+        await self._connected_client._send_chat_message(
+            {"chatId": self.uid, "text": text, "type": "TEXT"}
+        )

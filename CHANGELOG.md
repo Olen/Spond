@@ -19,7 +19,7 @@
   | `event.get("description")` | `event.description` |
 
   Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json")` on any of the objects returns a dictionary with the old names.
-- **Methods that change an event are now on the event itself:**
+- **Methods that change something are now on the object itself:**
 
   | Version 1 | Version 2 |
   |---|---|
@@ -28,15 +28,20 @@
   | `s.change_response(uid, member_id, {"accepted": "true"})` | `event.change_response(member_uid, accepted=True)` |
   | `s.get_event_attendance_xlsx(uid)` | `event.get_attendance_xlsx()` |
   | `s.get_lineups(uid)` | `match.get_lineups()` |
+  | `s.create_post_comment(post_id, text)` | `post.add_comment(text)` |
+  | `s.update_member(group_id, member)` | `member.save()` |
+  | `s.get_members_xlsx(group_id)` | `group.get_members_xlsx()` |
+  | `s.send_message(text, user, group_uid)` | `member.send_message(text)` |
+  | `s.send_message(text, chat_id=chat_id)` | `chat.send(text)` |
 
-  Get the event first, with `event = await s.get_event(uid)`.
-- **`None` clears a field in `event.update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
-- `send_message()` raises `ValueError` if the recipient has no Spond account. Before, it raised `KeyError`.
+  Get the object first, for example with `event = await s.get_event(uid)`.
+- **`None` clears a field in `update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
 
 ### New
 
-- **`event.save()`:** change several fields on an event, and save them in one request. Only the changes are sent, so it doesn't undo changes made by others.
+- **`save()`:** change several fields on an event, post or member, and save them in one request. Only the changes are sent, so it doesn't undo changes made by others.
 - **`event.cancel()`:** cancel an event, with or without telling the members.
+- **`post.delete()`:** delete a post.
 - **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
 - **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
 

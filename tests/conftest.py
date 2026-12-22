@@ -27,6 +27,7 @@ class Request:
     path: str
     json: Any = None
     params: JSONDict | None = None
+    headers: dict[str, str] | None = None
 
 
 class FakeResponse:
@@ -71,7 +72,7 @@ class FakeApi:
         headers: dict[str, str] | None = None,
     ) -> FakeResponse:
         path = url.removeprefix(API_URL)
-        self.requests.append(Request(method, path, json, params))
+        self.requests.append(Request(method, path, json, params, headers))
         return self.replies[(method, path)]
 
 
