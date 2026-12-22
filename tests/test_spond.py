@@ -392,6 +392,7 @@ class TestEventMethods:
         )
 
         response = await s.update_member(group_id="GID1", member=mock_payload)
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/group/GID1/member"
         mock_put.assert_called_once_with(
@@ -612,6 +613,7 @@ class TestExportMembersMethod:
         )
 
         data = await s.get_members_xlsx(group_id="GID1")
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/group/GID1/exportMembers"
         mock_get.assert_called_once_with(
@@ -640,6 +642,7 @@ class TestExportMembersMethod:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_members_xlsx(group_id="GID1")
+        await s.clientsession.close()
 
 
 class TestLineupMethods:
@@ -696,6 +699,7 @@ class TestLineupMethods:
         )
 
         lineups = await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/sponds/ID1/lineups"
         mock_get.assert_called_once_with(
@@ -720,6 +724,7 @@ class TestLineupMethods:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         lineups = await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
         assert lineups == []
 
@@ -738,6 +743,7 @@ class TestLineupMethods:
         )
 
         formations = await s.get_formations()
+        await s.clientsession.close()
 
         mock_url = "https://api.spond.com/core/v1/lineups/formations"
         mock_get.assert_called_once_with(
@@ -766,6 +772,7 @@ class TestLineupMethods:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_lineups(uid="ID1")
+        await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
@@ -783,6 +790,7 @@ class TestLineupMethods:
 
         with pytest.raises(ValueError, match="403"):
             await s.get_formations()
+        await s.clientsession.close()
         assert s.formations is None
 
 
@@ -959,6 +967,7 @@ class TestCreateMethods:
         self._mock_post_response(mock_post, {"id": "POST1"})
 
         result = await s.create_post("GID1", "Title", "Body")
+        await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/posts",
@@ -987,6 +996,7 @@ class TestCreateMethods:
 
         with pytest.raises(ValueError, match="400"):
             await s.create_post("GID1", "Title", "Body")
+        await s.clientsession.close()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -998,6 +1008,7 @@ class TestCreateMethods:
         self._mock_post_response(mock_post, {"id": "C1", "text": "Hi"})
 
         result = await s.create_post_comment("POST1", "Hi")
+        await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/posts/POST1/comments",
@@ -1018,6 +1029,7 @@ class TestCreateMethods:
 
         start = datetime(2026, 11, 16, 16, 0, tzinfo=timezone(timedelta(hours=1)))
         result = await s.create_event("GID1", "Training", start)
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert mock_post.call_args.args == ("https://api.spond.com/core/v1/sponds",)
@@ -1049,6 +1061,7 @@ class TestCreateMethods:
 
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         await s.create_event("GID1", "Training", start, invite_all=True)
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert payload["recipients"]["groupMembers"] == ["M1", "M2"]
@@ -1066,6 +1079,7 @@ class TestCreateMethods:
             await s.create_event(
                 "GID1", "Training", start, member_ids=["M1"], invite_all=True
             )
+        await s.clientsession.close()
         mock_post.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1081,6 +1095,7 @@ class TestCreateMethods:
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         end = datetime(2026, 11, 16, 16, 30, tzinfo=UTC)
         await s.create_event("GID1", "Training", start, end=end, member_ids=["M2"])
+        await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
         assert payload["openEnded"] is False
@@ -1094,6 +1109,7 @@ class TestCreateMethods:
 
         with pytest.raises(ValueError, match="timezone-aware"):
             await s.create_event("GID1", "Training", datetime(2026, 11, 16, 15, 0))
+        await s.clientsession.close()
 
 
 class TestInviteToEvent:
