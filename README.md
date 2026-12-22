@@ -188,8 +188,9 @@ Get Spond's catalogue of formation templates, used to resolve the `formationId` 
 ### change_response()
 Change a member's response for an event (e.g. accept/decline)
 
-### get_posts()
-Retrieve posts from group walls.
+### get_posts([group_id, max_posts, include_comments, max_timestamp, prev_id])
+Retrieve posts from group walls, newest first.
+Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `id` as `prev_id`.
 
 ### create_post(group_id, title, body, comments_disabled=False)
 Publish a post on a group wall. Members are notified as for any other post.
