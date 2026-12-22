@@ -64,6 +64,13 @@ class ChangesNotSavedError(SpondError):
         return f"Spond ignored the changes to: {', '.join(self.fields)}"
 
 
+class UnexpectedValueWarning(UserWarning):
+    """Shown when Spond sends a value of another type than expected.
+
+    The field is left empty, and can't be saved. The rest works as usual.
+    """
+
+
 class SpondNotFoundError(SpondError, KeyError):
     """Base class for the errors raised when a lookup finds nothing."""
 
