@@ -82,11 +82,9 @@ The package now has type hints that tools such as `mypy` use, so they may report
 
 We have not been able to test all of this ourselves. Please [open an issue](https://github.com/Olen/Spond/issues) and tell us how it goes, also if it works:
 
-- Login with an SMS code
 - `invite_to_event()` on an event where someone is already invited. They should stay invited.
 - `create_poll()`
 - `SpondClub.get_transactions()`
-- `get_lineups()` on a match with a lineup
 
 ### Thanks
 
