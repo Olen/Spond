@@ -17,13 +17,24 @@ def remove_unexpected_values(data: JSONDict, error: ValidationError) -> dict[Pat
     """Remove the fields in `data` that `error` is about.
 
     Returns the path to each removed field, with a description of the problem.
+    Nothing is removed if an object in a list can't be read, such as a member
+    without an id. Leaving it out, or the whole list, could go unnoticed.
     """
-    removed = {}
+    paths = {}
     for problem in error.errors():
-        path = _path_to_field(problem["loc"], is_missing=problem["type"] == "missing")
-        if path and _remove(data, path):
-            removed[path] = problem["msg"]
-    return removed
+        location = problem["loc"]
+        if problem["type"] == "missing":
+            # The object that lacks the value can't be used.
+            location = location[:-1]
+            is_object = True
+        else:
+            is_object = problem["type"] == "model_type"
+
+        if not location or (is_object and isinstance(location[-1], int)):
+            return {}
+        paths[_path_to_field(location)] = problem["msg"]
+
+    return {path: message for path, message in paths.items() if _remove(data, path)}
 
 
 def without_nested_paths(problems: dict[Path, str]) -> dict[Path, str]:
@@ -36,18 +47,9 @@ def without_nested_paths(problems: dict[Path, str]) -> dict[Path, str]:
     return result
 
 
-def _path_to_field(location: Path, is_missing: bool) -> Path:
-    """Return the path to the field that has to be left empty."""
-    if is_missing:
-        # An object can't be used without this value, so leave out the object.
-        # If it is an item in a list, the list is kept, and the error is raised.
-        location = location[:-1]
-        if location and isinstance(location[-1], int):
-            return ()
-        return location
-
-    # A problem with an item in a list applies to the whole list.
-    while location and isinstance(location[-1], int):
+def _path_to_field(location: Path) -> Path:
+    """Return the path to the field, also if the problem is an item in its list."""
+    while isinstance(location[-1], int):
         location = location[:-1]
     return location
 

@@ -228,7 +228,8 @@ class Event(SaveableModel):
 
         client = self._connected_client
         current = await client.get_event(self.uid)
-        if "responses" in current._unexpected:
+        problems = current.responses._unexpected
+        if "responses" in current._unexpected and problems != {"decline_messages"}:
             raise SpondError(
                 "Can't invite, since it is unclear who is already invited."
             )

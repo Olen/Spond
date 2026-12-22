@@ -71,17 +71,30 @@ def test_object_without_id_is_left_out() -> None:
     assert group.contact_person is None
 
 
-def test_member_without_id_raises() -> None:
+@pytest.mark.parametrize(
+    "members",
+    [
+        [{"firstName": "Kari"}],
+        [{"id": 5}],
+        ["odd"],
+        [{"firstName": "Kari"}, "odd"],
+        [{"id": "M1", "guardians": [{"firstName": "Ola"}]}],
+    ],
+)
+def test_unreadable_member_raises(members: list[Any]) -> None:
     """Leaving out the member, or all of them, could go unnoticed."""
     with pytest.raises(ValueError, match="members"):
-        Group.from_api({"id": "GID1", "members": [{"firstName": "Kari"}]})
+        Group.from_api({"id": "GID1", "members": members})
 
 
-def test_several_problems_in_the_same_list() -> None:
-    with pytest.warns(UnexpectedValueWarning, match=r"Group\.roles"):
-        group = Group.from_api({"id": "GID1", "roles": ["odd", {"name": 1}]})
+def test_several_problems_in_the_same_object() -> None:
+    data = {"id": "GID1", "contactPerson": {"id": 5, "email": 1}}
 
-    assert group.roles == []
+    with pytest.warns(UnexpectedValueWarning) as caught:
+        group = Group.from_api(data)
+
+    assert group.contact_person is None
+    assert len(caught) == 1
 
 
 def test_reply_that_is_not_an_object_raises() -> None:
@@ -179,3 +192,36 @@ async def test_invite__raises_when_current_invitees_are_unknown(
         await event.invite(["M2"])
 
     assert [r.method for r in api.requests] == ["get"]
+
+
+@pytest.mark.asyncio
+async def test_invite__works_when_only_the_decline_messages_are_unexpected(
+    api: FakeApi, client: Spond
+) -> None:
+    group = {"id": "GID1", "members": [{"id": "M1"}, {"id": "M2"}]}
+    responses = {"declinedIds": ["M1"], "declineMessages": "odd"}
+    current = {"id": "E1", "recipients": {"group": group}, "responses": responses}
+    api.reply("get", "sponds/E1", current)
+    api.reply("post", "sponds/E1/recipients", {"id": "E1"})
+    event = event_from_api({"id": "E1"}, client)
+
+    with pytest.warns(UnexpectedValueWarning, match="declineMessages"):
+        await event.invite(["M2"])
+
+    assert api.requests[-1].json["groupMembers"] == ["M1", "M2"]
+
+
+@pytest.mark.asyncio
+async def test_invite__raises_when_there_are_no_readable_responses(
+    api: FakeApi, client: Spond
+) -> None:
+    group = {"id": "GID1", "members": [{"id": "M1"}, {"id": "M2"}]}
+    current = {"id": "E1", "recipients": {"group": group}, "responses": "odd"}
+    api.reply("get", "sponds/E1", current)
+    event = event_from_api({"id": "E1"}, client)
+
+    with (
+        pytest.warns(UnexpectedValueWarning),
+        pytest.raises(SpondError, match="invited"),
+    ):
+        await event.invite(["M2"])
