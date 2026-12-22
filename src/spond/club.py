@@ -45,8 +45,12 @@ class SpondClub(_SpondBase):
     _API_BASE_URL: ClassVar = "https://api.spond.com/club/v1/"
     # The club API did not move to `auth2/login` with the core API.
     _LOGIN_PATH: ClassVar[str] = "login"
+    # It is not known whether the club API has endpoints for SMS codes.
+    _SUPPORTS_SMS_2FA: ClassVar[bool] = False
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(
+        self, username: str, password: str, *, access_token: str | None = None
+    ) -> None:
         """Construct a Spond Club client.
 
         Parameters
@@ -56,25 +60,25 @@ class SpondClub(_SpondBase):
             account must have access to at least one Spond Club organisation
             for the API calls to return data.
         password : str
-            Spond account password.
+            Spond account password. Accounts with SMS two-factor
+            authentication are not supported.
+        access_token : str, optional
+            Club API token saved from an earlier login. Authenticated calls
+            then skip `login()` until `self.token` is cleared.
         """
-        super().__init__(username, password, self._API_BASE_URL)
+        super().__init__(
+            username, password, self._API_BASE_URL, access_token=access_token
+        )
         self.transactions: list[JSONDict] | None = None
 
     @staticmethod
-    def _extract_access_token(login_result: dict) -> str:
-        """Pull the token out of a club `/login` response, shaped
-        `{"loginToken": "<token>"}`.
-
-        Raises
-        ------
-        AuthenticationError
-            The response doesn't carry a usable token.
-        """
+    def _access_token_from(login_result: dict) -> str | None:
+        """Return the token from a club `/login` response, shaped
+        `{"loginToken": "<token>"}`, or None when it has none."""
         token = login_result.get("loginToken")
         if isinstance(token, str) and token:
             return token
-        raise _SpondBase._login_error(login_result)
+        return None
 
     @_SpondBase.require_authentication
     async def get_transactions(
