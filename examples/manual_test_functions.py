@@ -84,7 +84,7 @@ async def main() -> None:
 
     # Transactions
     transactions = await sc.get_transactions(
-        club_id=club_id,
+        club_uid=club_id,
         max_items=MAX_TRANSACTIONS,
     )
     print(f"{len(transactions)} transactions:")

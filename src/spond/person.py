@@ -118,6 +118,6 @@ class Member(Person, SaveableModel):
             guardian._group_uid = group_uid
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
-        url = f"{client.api_url}group/{self._group_uid}/member"
+        url = client._url("group", self._group_uid, "member")
         async with client._request("post", url, json={"id": self.uid, **changes}) as r:
             return await r.json()

@@ -446,7 +446,7 @@ class TestPostMethods:
             return_value=[self.MOCK_POSTS[0]]
         )
 
-        posts = await s.get_posts(group_id="GID1")
+        posts = await s.get_posts(group_uid="GID1")
         await s.clientsession.close()
 
         mock_get.assert_called_once_with(
@@ -511,7 +511,7 @@ class TestPostMethods:
 
         await s.get_posts(
             max_timestamp=datetime.fromisoformat("2026-12-17T16:34:22.442+01:00"),
-            prev_id="POST3",
+            prev_uid="POST3",
         )
         await s.clientsession.close()
 
@@ -521,7 +521,7 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("max_timestamp", "prev_id", "message"),
+        ("max_timestamp", "prev_uid", "message"),
         [
             (datetime(2026, 12, 17, 12, 0), None, "timezone-aware"),
             (None, "POST3", "needs `max_timestamp`"),
@@ -532,7 +532,7 @@ class TestPostMethods:
         self,
         mock_get: MagicMock,
         max_timestamp: datetime | None,
-        prev_id: str | None,
+        prev_uid: str | None,
         message: str,
         mock_token: str,
     ) -> None:
@@ -540,7 +540,7 @@ class TestPostMethods:
         s.token = mock_token
 
         with pytest.raises(ValueError, match=message):
-            await s.get_posts(max_timestamp=max_timestamp, prev_id=prev_id)
+            await s.get_posts(max_timestamp=max_timestamp, prev_uid=prev_uid)
         await s.clientsession.close()
 
         mock_get.assert_not_called()
@@ -726,7 +726,7 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_event__member_ids_with_invite_all_raises(
+    async def test_create_event__member_uids_with_invite_all_raises(
         self, mock_post: MagicMock, mock_token: str
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
@@ -735,7 +735,7 @@ class TestCreateMethods:
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         with pytest.raises(ValueError, match="not both"):
             await s.create_event(
-                "GID1", "Training", start, member_ids=["M1"], invite_all=True
+                "GID1", "Training", start, member_uids=["M1"], invite_all=True
             )
         await s.clientsession.close()
         mock_post.assert_not_called()
@@ -752,7 +752,9 @@ class TestCreateMethods:
 
         start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
         end = datetime(2026, 11, 16, 16, 30, tzinfo=UTC)
-        await s.create_event("GID1", "Training", start, end=end, member_ids=["M2"])
+        await s.create_event(
+            "GID1", "Training", start, end_time=end, member_uids=["M2"]
+        )
         await s.clientsession.close()
 
         payload = mock_post.call_args.kwargs["json"]
@@ -1044,11 +1046,11 @@ class TestRequireAuthenticationDecorator:
         params = list(inspect.signature(Spond.get_posts).parameters)
         assert params == [
             "self",
-            "group_id",
+            "group_uid",
             "max_posts",
             "include_comments",
             "max_timestamp",
-            "prev_id",
+            "prev_uid",
         ]
 
     def test_decorator_preserves_docstring(self) -> None:

@@ -78,7 +78,6 @@ class Spond(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
-    _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
 
     def __init__(
         self,
@@ -288,11 +287,11 @@ class Spond(_SpondBase):
     @_SpondBase.require_authentication
     async def get_posts(
         self,
-        group_id: str | None = None,
+        group_uid: str | None = None,
         max_posts: int = 20,
         include_comments: bool = True,
         max_timestamp: datetime | None = None,
-        prev_id: str | None = None,
+        prev_uid: str | None = None,
     ) -> list[Post]:
         """
         Retrieve posts from group walls.
@@ -302,7 +301,7 @@ class Spond(_SpondBase):
 
         Parameters
         ----------
-        group_id : str, optional
+        group_uid : str, optional
             Filter by group. Uses `groupId` API parameter.
         max_posts : int, optional
             Set a limit on the number of posts returned.
@@ -316,7 +315,7 @@ class Spond(_SpondBase):
             Only include posts published at or before this time. Must be
             timezone-aware.
             Uses `maxTimestamp` API parameter.
-        prev_id : str, optional
+        prev_uid : str, optional
             UID of the last post you already have, to leave it out of the
             result. Needs `max_timestamp`.
             Uses `prevId` API parameter.
@@ -329,7 +328,7 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `max_timestamp` is timezone-naive, or when `prev_id` is
+            Raised when `max_timestamp` is timezone-naive, or when `prev_uid` is
             given without `max_timestamp`.
         SpondAPIError
             Raised when the request to the API fails.
@@ -342,14 +341,12 @@ class Spond(_SpondBase):
         last = posts[-1]
         older = await s.get_posts(
             max_timestamp=last.timestamp,
-            prev_id=last.uid,
+            prev_uid=last.uid,
         )
         ```
         """
-        if max_timestamp is not None and max_timestamp.utcoffset() is None:
-            raise ValueError("`max_timestamp` must be a timezone-aware datetime.")
-        if prev_id is not None and max_timestamp is None:
-            raise ValueError("`prev_id` needs `max_timestamp`.")
+        if prev_uid is not None and max_timestamp is None:
+            raise ValueError("`prev_uid` needs `max_timestamp`.")
 
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
@@ -357,12 +354,14 @@ class Spond(_SpondBase):
             "max": str(max_posts),
             "includeComments": str(include_comments).lower(),
         }
-        if group_id:
-            params["groupId"] = group_id
+        if group_uid:
+            params["groupId"] = group_uid
         if max_timestamp is not None:
-            params["maxTimestamp"] = self._to_api_timestamp(max_timestamp)
-        if prev_id is not None:
-            params["prevId"] = prev_id
+            params["maxTimestamp"] = self._to_api_timestamp(
+                "max_timestamp", max_timestamp
+            )
+        if prev_uid is not None:
+            params["prevId"] = prev_uid
 
         async with self._request("get", url, params=params) as r:
             self.posts = [
@@ -373,7 +372,7 @@ class Spond(_SpondBase):
     @_SpondBase.require_authentication
     async def create_post(
         self,
-        group_id: str,
+        group_uid: str,
         title: str,
         body: str,
         comments_disabled: bool = False,
@@ -385,7 +384,7 @@ class Spond(_SpondBase):
 
         Parameters
         ----------
-        group_id : str
+        group_uid : str
             UID of the group whose wall to post on.
         title : str
             Post title.
@@ -408,7 +407,7 @@ class Spond(_SpondBase):
         url = f"{self.api_url}posts"
         data: JSONDict = {
             "type": "PLAIN",
-            "groupId": group_id,
+            "groupId": group_uid,
             "visibility": "ALL",
             "commentsDisabled": comments_disabled,
             "attachments": [],
@@ -423,7 +422,7 @@ class Spond(_SpondBase):
     @_SpondBase.require_authentication
     async def create_poll(
         self,
-        group_id: str,
+        group_uid: str,
         question: str,
         options: list[str],
         due: datetime,
@@ -439,7 +438,7 @@ class Spond(_SpondBase):
 
         Parameters
         ----------
-        group_id : str
+        group_uid : str
             UID of the group whose wall to post on.
         question : str
             The question to ask.
@@ -469,19 +468,16 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        if due.utcoffset() is None:
-            raise ValueError("`due` must be a timezone-aware datetime.")
-
         data: JSONDict = {
             "type": "POLL",
-            "groupId": group_id,
+            "groupId": group_uid,
             "commentsDisabled": comments_disabled,
             "poll": {
                 "type": "TEXT",
                 "question": question,
                 "description": description,
                 "options": [{"text": option} for option in options],
-                "dueBy": self._to_api_timestamp(due),
+                "dueBy": self._to_api_timestamp("due", due),
                 "multipleChoice": multiple_choice,
                 "hideVotes": hide_votes,
             },
@@ -554,8 +550,8 @@ class Spond(_SpondBase):
     @_SpondBase.require_authentication
     async def get_events(
         self,
-        group_id: str | None = None,
-        subgroup_id: str | None = None,
+        group_uid: str | None = None,
+        subgroup_uid: str | None = None,
         include_scheduled: bool = False,
         include_hidden: bool = False,
         max_end: datetime | None = None,
@@ -567,15 +563,15 @@ class Spond(_SpondBase):
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
-        and by visibility (scheduled, hidden). The full response is cached on
+        and by visibility (scheduled, hidden). Times must be timezone-aware. The full response is cached on
         `self.events`.
 
         Parameters
         ----------
-        group_id : str, optional
+        group_uid : str, optional
             Restrict to events belonging to this group. Uses `groupId` API
             parameter.
-        subgroup_id : str, optional
+        subgroup_uid : str, optional
             Restrict to events within this subgroup. Uses `subGroupId` API
             parameter.
         include_scheduled : bool, optional
@@ -610,12 +606,13 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict]
-            A list of events, each represented as a dictionary. Empty if no
-            events are available.
+        list[Event]
+            The events. Empty if there are none. Matches are a `Match`.
 
         Raises
         ------
+        ValueError
+            Raised when one of the times is timezone-naive.
         SpondAPIError
             Raised when the request to the API fails.
         """
@@ -625,17 +622,17 @@ class Spond(_SpondBase):
             "scheduled": str(include_scheduled),
         }
         if max_end:
-            params["maxEndTimestamp"] = max_end.strftime(self._DT_FORMAT)
+            params["maxEndTimestamp"] = self._to_api_timestamp("max_end", max_end)
         if max_start:
-            params["maxStartTimestamp"] = max_start.strftime(self._DT_FORMAT)
+            params["maxStartTimestamp"] = self._to_api_timestamp("max_start", max_start)
         if min_end:
-            params["minEndTimestamp"] = min_end.strftime(self._DT_FORMAT)
+            params["minEndTimestamp"] = self._to_api_timestamp("min_end", min_end)
         if min_start:
-            params["minStartTimestamp"] = min_start.strftime(self._DT_FORMAT)
-        if group_id:
-            params["groupId"] = group_id
-        if subgroup_id:
-            params["subGroupId"] = subgroup_id
+            params["minStartTimestamp"] = self._to_api_timestamp("min_start", min_start)
+        if group_uid:
+            params["groupId"] = group_uid
+        if subgroup_uid:
+            params["subGroupId"] = subgroup_uid
         if include_hidden:
             params["includeHidden"] = "true"
 
@@ -674,36 +671,36 @@ class Spond(_SpondBase):
     @_SpondBase.require_authentication
     async def create_event(
         self,
-        group_id: str,
+        group_uid: str,
         heading: str,
-        start: datetime,
-        end: datetime | None = None,
+        start_time: datetime,
+        end_time: datetime | None = None,
         description: str = "",
-        member_ids: list[str] | None = None,
+        member_uids: list[str] | None = None,
         invite_all: bool = False,
         comments_disabled: bool = False,
     ) -> Event:
         """Create a new event in a group.
 
-        Nobody is invited unless `member_ids` or `invite_all` is given.
+        Nobody is invited unless `member_uids` or `invite_all` is given.
         Invitations are sent immediately, and the authenticated user is set as
         the event's organiser.
 
         Parameters
         ----------
-        group_id : str
+        group_uid : str
             UID of the group the event belongs to.
         heading : str
             Event title.
-        start : datetime
+        start_time : datetime
             Start time. Must be timezone-aware, so the time sent to Spond is
             unambiguous.
-        end : datetime, optional
+        end_time : datetime, optional
             End time. Must be timezone-aware. If omitted, the event is
             open-ended.
         description : str, optional
             Event description.
-        member_ids : list[str], optional
+        member_uids : list[str], optional
             Member ids to invite (the `uid` of a `Member`). Cannot
             be combined with `invite_all`.
         invite_all : bool, optional
@@ -720,30 +717,31 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `start` or `end` is timezone-naive, when both
-            `member_ids` and `invite_all` are given.
+            Raised when `start_time` or `end_time` is timezone-naive, or when both
+            `member_uids` and `invite_all` are given.
         SpondAPIError
             Raised when the request to the API fails.
         GroupNotFoundError
-            Raised when `invite_all` is set and no group with `group_id` is
+            Raised when `invite_all` is set and no group with `group_uid` is
             found.
         """
-        for name, value in (("start", start), ("end", end)):
-            if value is not None and value.utcoffset() is None:
-                raise ValueError(f"`{name}` must be a timezone-aware datetime.")
+        start_timestamp = self._to_api_timestamp("start_time", start_time)
+        end_timestamp = None
+        if end_time is not None:
+            end_timestamp = self._to_api_timestamp("end_time", end_time)
 
-        if invite_all and member_ids is not None:
-            raise ValueError("Use either `member_ids` or `invite_all`, not both.")
+        if invite_all and member_uids is not None:
+            raise ValueError("Use either `member_uids` or `invite_all`, not both.")
 
         if invite_all:
             # Refresh the cache, so recently added members are invited too.
             await self.get_groups()
-            group = await self.get_group(group_id)
-            invited_ids = [member.uid for member in group.members]
-        elif member_ids is not None:
-            invited_ids = member_ids
+            group = await self.get_group(group_uid)
+            invited_uids = [member.uid for member in group.members]
+        elif member_uids is not None:
+            invited_uids = member_uids
         else:
-            invited_ids = []
+            invited_uids = []
 
         profile = self.profile or await self.get_profile()
 
@@ -752,8 +750,8 @@ class Spond(_SpondBase):
             "description": description,
             "spondType": "event",
             "type": "EVENT",
-            "startTimestamp": self._to_api_timestamp(start),
-            "openEnded": end is None,
+            "startTimestamp": start_timestamp,
+            "openEnded": end_time is None,
             "commentsDisabled": comments_disabled,
             "maxAccepted": 0,
             "rsvpDate": None,
@@ -767,20 +765,21 @@ class Spond(_SpondBase):
             "attachments": [],
             "tasks": {"openTasks": [], "assignedTasks": []},
             "recipients": {
-                "groupMembers": invited_ids,
-                "group": {"id": group_id},
+                "groupMembers": invited_uids,
+                "group": {"id": group_uid},
             },
         }
-        if end is not None:
-            data["endTimestamp"] = self._to_api_timestamp(end)
+        if end_timestamp is not None:
+            data["endTimestamp"] = end_timestamp
 
         created = await self._post_authenticated(f"{self.api_url}sponds", data)
         return event_from_api(created, self)
 
     @staticmethod
-    def _to_api_timestamp(value: datetime) -> str:
-        """Format a timezone-aware datetime as a UTC timestamp for the API,
-        e.g. `2026-11-16T15:00:00.000Z`."""
+    def _to_api_timestamp(name: str, value: datetime) -> str:
+        """Format the argument `name` for the API, e.g. `2026-11-16T15:00:00.000Z`."""
+        if value.utcoffset() is None:
+            raise ValueError(f"`{name}` must be a timezone-aware datetime.")
         utc = value.astimezone(UTC)
         return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
@@ -816,7 +815,7 @@ class Spond(_SpondBase):
         if not uid:
             # `sponds/` with no uid is the list endpoint.
             raise EventNotFoundError(f"No event with id='{uid}'.")
-        url = f"{self.api_url}sponds/{uid}"
+        url = self._url("sponds", uid)
         params = {"includeComments": "true"}
         async with self.clientsession.get(
             url, headers=self.auth_headers, params=params

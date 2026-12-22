@@ -30,11 +30,11 @@ from spond import spond
 
 username = 'my@mail.invalid'
 password = 'Pa55worD'
-group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
+group_uid = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
 
 async def main():
     async with spond.Spond(username=username, password=password) as s:
-        group = await s.get_group(group_id)
+        group = await s.get_group(group_uid)
         print(group.name)
 
 asyncio.run(main())
@@ -166,10 +166,10 @@ await kari.send_message("I have updated your phone number")
 
 Get details of all your group memberships and all members of those groups.
 
-### get_events([group_id, subgroup_id, include_scheduled, max_end, min_end, max_start, min_start, max_events])
+### get_events([group_uid, subgroup_uid, include_scheduled, max_end, min_end, max_start, min_start, max_events])
 
 Get details of events, limited to 100 by default.
-Optional parameters allow filtering by start and end datetimes, group and subgroup; more events to be returned; inclusion of 'scheduled' events.
+Optional parameters allow filtering by start and end times (timezone-aware `datetime`s), group and subgroup; more events to be returned; inclusion of 'scheduled' events.
 
 ### get_person()
 Get a member's details.
@@ -181,20 +181,20 @@ Optional parameter allows more events to be returned.
 ### get_formations()
 Get Spond's catalogue of formation templates, used to resolve the `formation_uid` of a line-up to a name such as `4-4-2`.
 
-### get_posts([group_id, max_posts, include_comments, max_timestamp, prev_id])
+### get_posts([group_uid, max_posts, include_comments, max_timestamp, prev_uid])
 Retrieve posts from group walls, newest first.
-Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `uid` as `prev_id`.
+Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `uid` as `prev_uid`.
 
-### create_post(group_id, title, body, comments_disabled=False)
+### create_post(group_uid, title, body, comments_disabled=False)
 Publish a post on a group wall. Members are notified as for any other post.
 
-### create_poll(group_id, question, options, due, description="", multiple_choice=False, hide_votes=False, comments_disabled=False)
+### create_poll(group_uid, question, options, due, description="", multiple_choice=False, hide_votes=False, comments_disabled=False)
 Publish a poll on a group wall. `options` is a list of answers, and `due` must be a timezone-aware datetime.
 Members are notified as for any other poll.
 
-### create_event(group_id, heading, start, end=None, description="", member_ids=None, invite_all=False, comments_disabled=False)
-Create an event. `start` and `end` must be timezone-aware datetimes.
-Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
+### create_event(group_uid, heading, start_time, end_time=None, description="", member_uids=None, invite_all=False, comments_disabled=False)
+Create an event. `start_time` and `end_time` must be timezone-aware datetimes.
+Nobody is invited by default. Use `member_uids` to invite specific members, or `invite_all=True` to invite the whole group.
 Invitations are sent immediately.
 
 ### get_profile()

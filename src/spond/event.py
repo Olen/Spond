@@ -220,7 +220,7 @@ class Event(SaveableModel):
             },
             "groupMembers": [uid for uid in group_member_uids if uid in wanted],
         }
-        url = f"{client.api_url}sponds/{self.uid}/recipients"
+        url = client._url("sponds", self.uid, "recipients")
         async with client._request("post", url, json=data) as r:
             updated = type(self).model_validate(await r.json())
         self._set("responses", updated.responses)
@@ -254,7 +254,7 @@ class Event(SaveableModel):
             data["declineMessage"] = decline_message
 
         client = self._connected_client
-        url = f"{client.api_url}sponds/{self.uid}/responses/{member_uid}"
+        url = client._url("sponds", self.uid, "responses", member_uid)
         async with client._request("put", url, json=data) as r:
             self._set("responses", Responses.model_validate(await r.json()))
 
@@ -286,7 +286,7 @@ class Event(SaveableModel):
             params["reason"] = reason
 
         client = self._connected_client
-        url = f"{client.api_url}sponds/{self.uid}"
+        url = client._url("sponds", self.uid)
         async with client._request("delete", url, params=params):
             pass
         self._set("cancelled", True)
@@ -308,12 +308,12 @@ class Event(SaveableModel):
         ```
         """
         client = self._connected_client
-        url = f"{client.api_url}sponds/{self.uid}/export"
+        url = client._url("sponds", self.uid, "export")
         async with client._request("get", url) as r:
             return await r.read()
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
-        url = f"{client.api_url}sponds/{self.uid}"
+        url = client._url("sponds", self.uid)
         async with client._request("post", url, json=changes) as r:
             return await r.json()
 
@@ -349,7 +349,7 @@ class Match(Event):
         event's hosts and the group's administrators can see them.
         """
         client = self._connected_client
-        url = f"{client.api_url}sponds/{self.uid}/lineups"
+        url = client._url("sponds", self.uid, "lineups")
         async with client._request("get", url) as r:
             return [Lineup.model_validate(lineup) for lineup in await r.json()]
 

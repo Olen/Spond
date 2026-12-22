@@ -34,8 +34,8 @@ class SpondClub(_SpondBase):
 
     Uses the same email/password credentials as the consumer API, but logs
     in separately: a consumer-API token is not accepted here. The user must
-    belong to at least one Spond Club organisation and the `club_id` passed
-    to each method must be one they have access to. The `club_id` here is
+    belong to at least one Spond Club organisation and the `club_uid` passed
+    to each method must be one they have access to. The `club_uid` here is
     distinct from the consumer-API `groupId`.
 
     Example
@@ -48,7 +48,7 @@ class SpondClub(_SpondBase):
         async with club.SpondClub(
             username="me@example.invalid", password="secret"
         ) as sc:
-            txs = await sc.get_transactions(club_id="ABCD1234...", max_items=50)
+            txs = await sc.get_transactions(club_uid="ABCD1234...", max_items=50)
             for t in txs:
                 print(t.paid_at, t.payment_name, t.paid_by_name)
 
@@ -117,7 +117,7 @@ class SpondClub(_SpondBase):
 
     @_SpondBase.require_authentication
     async def get_transactions(
-        self, club_id: str, skip: int | None = None, max_items: int = 100
+        self, club_uid: str, skip: int | None = None, max_items: int = 100
     ) -> list[Transaction]:
         """Retrieve transactions/payments for a Spond Club.
 
@@ -130,7 +130,7 @@ class SpondClub(_SpondBase):
 
         Parameters
         ----------
-        club_id : str
+        club_uid : str
             Identifier for the club. Note that this is **different** from the
             `groupId` used elsewhere in the Spond API — find it in the URL
             of the Spond Club web UI.
@@ -153,7 +153,7 @@ class SpondClub(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}transactions"
-        headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
+        headers = {**self.auth_headers, "X-Spond-Clubid": club_uid}
         transactions: list[Transaction] = []
 
         while len(transactions) < max_items:
