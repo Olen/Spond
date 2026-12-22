@@ -11,7 +11,8 @@ on:
 permissions:
   contents: read
 
-# The tag is created last. If a job fails, it can be run again.
+# The tag is created last. If a job fails, use "Re-run failed jobs", which
+# continues with the same commit and package.
 jobs:
   build:
     name: 🏗️ Build package
@@ -103,8 +104,6 @@ jobs:
 
       - name: 🚀 Publish to PyPI with OpenID
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          skip-existing: true  # Lets a failed release be run again
 
   github-release:
     name: 🎉 Create GitHub release
