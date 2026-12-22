@@ -66,7 +66,8 @@ jobs:
           fi
 
       # Notes for a full release cover everything since the last full release,
-      # so earlier pre-releases are skipped.
+      # so earlier pre-releases are skipped. `--first-parent` ignores tags that came
+      # in by merging another release line.
       - name: 🔍 Find release type and previous version
         id: release_type
         if: steps.check_tag.outputs.exists == 'false'
@@ -74,12 +75,12 @@ jobs:
           if [[ "$VERSION" =~ (a|b|rc|\.dev)[0-9]+ ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "make_latest=false" >> "$GITHUB_OUTPUT"
-            PREVIOUS=$(git describe --tags --abbrev=0)
+            PREVIOUS=$(git describe --tags --abbrev=0 --first-parent)
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
             # GitHub compares versions, so a v1 fix doesn't replace v2 as latest.
             echo "make_latest=legacy" >> "$GITHUB_OUTPUT"
-            PREVIOUS=$(git describe --tags --abbrev=0 \
+            PREVIOUS=$(git describe --tags --abbrev=0 --first-parent \
               --exclude '*a[0-9]*' --exclude '*b[0-9]*' --exclude '*rc[0-9]*' --exclude '*.dev[0-9]*')
           fi
           echo "previous_tag=$PREVIOUS" >> "$GITHUB_OUTPUT"
