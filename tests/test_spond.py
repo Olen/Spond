@@ -9,6 +9,7 @@ import pytest
 
 from spond import AuthenticationError
 from spond.base import _SpondBase
+from spond.club import SpondClub
 from spond.spond import Spond
 
 if TYPE_CHECKING:
@@ -42,87 +43,139 @@ def mock_payload() -> JSONDict:
 
 
 class TestEventMethods:
-    @pytest.fixture
-    def mock_events(self) -> list[JSONDict]:
-        """Mock a minimal list of events."""
-        return [
-            {
-                "id": "ID1",
-                "name": "Event One",
+    MOCK_EVENT: JSONDict = {
+        "id": "ID1",
+        "heading": "Event One",
+    }
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_event__happy_path(self, mock_get, mock_token) -> None:
+        """`get_event()` fetches the singular `sponds/{uid}` endpoint
+        (not the list endpoint with filters), so it is not constrained
+        by `get_events()`'s default `max_events` cap or
+        `include_scheduled=False` filter."""
+
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=self.MOCK_EVENT
+        )
+
+        event = await s.get_event("ID1")
+
+        mock_get.assert_called_once_with(
+            "https://api.spond.com/core/v1/sponds/ID1",
+            headers={
+                "content-type": "application/json",
+                "Authorization": f"Bearer {mock_token}",
             },
-            {
-                "id": "ID2",
-                "name": "Event Two",
-            },
-        ]
+            params={"includeComments": "true"},
+        )
+        assert event == self.MOCK_EVENT
 
     @pytest.mark.asyncio
-    async def test_get_event__happy_path(
-        self, mock_events: list[JSONDict], mock_token
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_event__not_found_raises_keyerror(
+        self, mock_get, mock_token
     ) -> None:
-        """Test that a valid `id` returns the matching event."""
+        """A 404 from the singular endpoint surfaces as KeyError."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.events = mock_events
         s.token = mock_token
-        g = await s.get_event("ID1")
 
-        assert g == {
-            "id": "ID1",
-            "name": "Event One",
-        }
-
-    @pytest.mark.asyncio
-    async def test_get_event__no_match_raises_exception(
-        self, mock_events: list[JSONDict], mock_token
-    ) -> None:
-        """Test that a non-matched `id` raises KeyError."""
-
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.events = mock_events
-        s.token = mock_token
+        mock_get.return_value.__aenter__.return_value.ok = False
+        mock_get.return_value.__aenter__.return_value.status = 404
 
         with pytest.raises(KeyError):
-            await s.get_event("ID3")
+            await s.get_event("UNKNOWN")
 
     @pytest.mark.asyncio
-    async def test_get_event__blank_id_match_raises_exception(
-        self, mock_events: list[JSONDict], mock_token
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_event__api_error_raises_valueerror(
+        self, mock_get, mock_token
     ) -> None:
-        """Test that a blank `id` raises KeyError."""
-
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.events = mock_events
-        s.token = mock_token
-
-        with pytest.raises(KeyError):
-            await s.get_event("")
-
-    @pytest.mark.asyncio
-    async def test_get_event__no_events_available_raises_keyerror(
-        self, mock_token
-    ) -> None:
-        """`get_events()` is documented to return None when no events exist;
-        `get_event()` should surface this as KeyError, not TypeError."""
+        """Other non-2xx responses surface as ValueError with the status."""
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.events = None
-        s.get_events = AsyncMock()  # leaves self.events as None
 
-        with pytest.raises(KeyError):
+        mock_get.return_value.__aenter__.return_value.ok = False
+        mock_get.return_value.__aenter__.return_value.status = 500
+        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
+            return_value="Internal Server Error"
+        )
+
+        with pytest.raises(ValueError, match="500"):
             await s.get_event("ID1")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("uid", ["", None])
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_event__blank_id_raises_keyerror(
+        self, mock_get, uid, mock_token
+    ) -> None:
+        """A blank `uid` would request the list endpoint `sponds/`, so it is
+        rejected before any HTTP call."""
+
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        with pytest.raises(KeyError):
+            await s.get_event(uid)
+        mock_get.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_event__logs_in_when_unauthenticated(
+        self, mock_get, mock_token
+    ) -> None:
+        """`get_event()` as the first call on a fresh client logs in first."""
+
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+
+        async def fake_login() -> None:
+            s.token = mock_token
+
+        s.login = AsyncMock(side_effect=fake_login)
+        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=self.MOCK_EVENT
+        )
+
+        await s.get_event("ID1")
+
+        s.login.assert_awaited_once()
+        assert (
+            mock_get.call_args.kwargs["headers"]["Authorization"]
+            == f"Bearer {mock_token}"
+        )
+
+    @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
+    @patch("aiohttp.ClientSession.get")
     async def test_update_event__returns_api_response(
-        self, mock_post, mock_token
+        self, mock_get, mock_post, mock_token
     ) -> None:
         """`update_event()` should return the POST response, not the cached
         events list (regression test for #239)."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.events = [{"id": "ID1", "heading": "Old"}]  # cached event for _get_entity
+        # Not consumed by `_get_entity()`, which now fetches events over HTTP.
+        # Retained as the decoy for the `result is not s.events` assertion below.
+        s.events = [{"id": "ID1", "heading": "Old"}]
+
+        # `update_event()` reads the current event before POSTing the update,
+        # and that read is an HTTP GET against the singular endpoint.
+        mock_get.return_value.__aenter__.return_value.status = 200
+        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value={"id": "ID1", "heading": "Old"}
+        )
 
         api_response = {
             "id": "ID1",
@@ -161,6 +214,37 @@ class TestEventMethods:
         response = await s.change_response(uid="ID1", user="PID3", payload=mock_payload)
 
         mock_url = "https://api.spond.com/core/v1/sponds/ID1/responses/PID3"
+        mock_put.assert_called_once_with(
+            mock_url,
+            headers={
+                "content-type": "application/json",
+                "Authorization": f"Bearer {mock_token}",
+            },
+            json=mock_payload,
+        )
+        assert response == mock_response_data
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_update_member(self, mock_put, mock_payload, mock_token) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        mock_response_data = {
+            "createdTime": "2022-11-02T22:06:35Z",
+            "email": "james@foo.com",
+            "firstName": "James",
+            "lastName": "Smith",
+            "phoneNumber": "+1655552020",
+        }
+        mock_put.return_value.__aenter__.return_value.status = 200
+        mock_put.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=mock_response_data
+        )
+
+        response = await s.update_member(group_id="GID1", member=mock_payload)
+
+        mock_url = "https://api.spond.com/core/v1/group/GID1/member"
         mock_put.assert_called_once_with(
             mock_url,
             headers={
@@ -317,6 +401,50 @@ class TestExportMethod:
             },
         )
         assert data == mock_binary
+
+
+class TestExportMembersMethod:
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_export_members(self, mock_get, mock_token) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        mock_binary = b"\x68\x65\x6c\x6c\x6f\x77\x6f\x72\x6c\x64"  # helloworld
+        mock_get.return_value.__aenter__.return_value.status = 200
+        mock_get.return_value.__aenter__.return_value.read = AsyncMock(
+            return_value=mock_binary
+        )
+
+        data = await s.get_members_xlsx(group_id="GID1")
+
+        mock_url = "https://api.spond.com/core/v1/group/GID1/exportMembers"
+        mock_get.assert_called_once_with(
+            mock_url,
+            headers={
+                "content-type": "application/json",
+                "Authorization": f"Bearer {mock_token}",
+            },
+        )
+        assert data == mock_binary
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    async def test_get_export_members__api_error_raises(
+        self, mock_get, mock_token
+    ) -> None:
+        """A failed request must not be returned as spreadsheet data."""
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        mock_get.return_value.__aenter__.return_value.ok = False
+        mock_get.return_value.__aenter__.return_value.status = 403
+        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
+            return_value="Forbidden"
+        )
+
+        with pytest.raises(ValueError, match="403"):
+            await s.get_members_xlsx(group_id="GID1")
 
 
 class TestLineupMethods:
@@ -627,6 +755,52 @@ class TestLogin:
         with pytest.raises(AuthenticationError):
             await s.login()
         assert s.token is None
+
+
+class TestClubLogin:
+    """The club API has its own login, separate from the core API's."""
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_login__happy_path(self, mock_post) -> None:
+        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value={"loginToken": "CLUB"}
+        )
+
+        sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
+        await sc.login()
+
+        mock_post.assert_called_once_with(
+            "https://api.spond.com/club/v1/login",
+            json={"email": MOCK_USERNAME, "password": MOCK_PASSWORD},
+        )
+        assert sc.token == "CLUB"
+
+    @pytest.mark.parametrize(
+        "login_result",
+        [
+            {"error": "Invalid credentials"},
+            {"loginToken": ""},
+            {"loginToken": None},
+        ],
+    )
+    def test_extract_access_token__bad_shape_raises(self, login_result) -> None:
+        with pytest.raises(AuthenticationError):
+            SpondClub._extract_access_token(login_result)
+
+    def test_extract_access_token__error_message_drops_sensitive_fields(
+        self,
+    ) -> None:
+        login_result = {
+            "token": "TWO_FA_CHALLENGE_TOKEN_VALUE",
+            "errorKey": "twoFactorRequired",
+        }
+        with pytest.raises(AuthenticationError) as exc_info:
+            SpondClub._extract_access_token(login_result)
+
+        message = str(exc_info.value)
+        assert "TWO_FA_CHALLENGE_TOKEN_VALUE" not in message
+        assert "twoFactorRequired" in message
 
 
 class TestRequireAuthenticationDecorator:

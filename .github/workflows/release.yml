@@ -24,36 +24,40 @@ jobs:
         with:
           fetch-depth: 0  # Requried to check if a tag exists already
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          # Install a specific version of uv
+          version: "0.13.0"
+
       - name: 🐍 Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
-      - name: 🎭 Install Poetry
-        uses: snok/install-poetry@v1
-        with:
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-
-      - name: 🏗️ Install project
-        run: poetry install
-
-      - name: 🔍 Extract version from Poetry
+      - name: 🔍 Extract version with uv
         id: get_version
         run: |
-          VERSION=$(poetry version -s)
+          VERSION=$(uv version --short)
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "🔢 Extracted version: $VERSION"
 
+      # Any pyproject.toml edit triggers this workflow, but only a version bump
+      # is a release. An unchanged version is a no-op, not a failure — so record
+      # it as an output and skip the remaining steps rather than exiting 1.
       - name: 🔍 Check if Git tag exists
         id: check_tag
         run: |
           if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
-            echo "⚠️ Tag v${VERSION} already exists. Skipping release!"
-            exit 1
+            echo "⚠️ Tag v${VERSION} already exists. Nothing to release."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "🆕 No tag v${VERSION} yet. Releasing."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: "🏷️ Create new tag"
+        if: steps.check_tag.outputs.exists == 'false'
         uses: rickstaa/action-create-tag@v1
         id: "tag_create"
         with:
@@ -62,6 +66,7 @@ jobs:
           message: "✅ Tag Version v${{ env.VERSION }} created"
 
       - name: 🚀 Create GitHub Release
+        if: steps.check_tag.outputs.exists == 'false'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION }}
@@ -70,9 +75,11 @@ jobs:
           draft: false
           prerelease: false
 
-      - name: 🏗️ Build package with Poetry
-        run: poetry build
+      - name: 🏗️ Build package with uv
+        if: steps.check_tag.outputs.exists == 'false'
+        run: uv build
 
       - name: 🚀 Publish to PyPI with OpenID
+        if: steps.check_tag.outputs.exists == 'false'
         uses: pypa/gh-action-pypi-publish@release/v1
 

@@ -10,13 +10,7 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 ### Requirements
 
 - Python 3.11 or later
-- `aiohttp` 3.14.3 or later
-
-The `aiohttp` floor is a security requirement rather than a feature one. Releases
-below 3.14.3 carry known advisories in the HTTP parsers, the most serious being an
-out-of-bounds read in the C response parser that an upstream server can trigger with
-a malformed chunked response ([CVE-2026-69244](https://github.com/advisories/GHSA-cq5v-8q36-5273)).
-If you pin `aiohttp` in your own project, pin it at or above 3.14.3.
+- `aiohttp` 3.14.4 or later
 
 ## Usage
 
@@ -84,6 +78,14 @@ Retrieve posts from group walls.
 ### get_profile()
 Retrieve information connected to the user's account.
 
+### update_member()
+Change details about a member. First use get_groups() to get all the member details,
+find the member you want to change and make the changes, then use this method to
+update in Spond.
+
+### get_members_xlsx()
+Get the Excel member export that is downloadable from the Spond web page.
+
 ## Example scripts
 
 The following scripts are included in `examples/`.  Some of the scripts might require additional packages to be installed (csv, ical etc).
@@ -115,18 +117,17 @@ Demonstrates most `get...()` methods.
 
 ## API documentation
 
-The library's API documentation is generated from the docstrings in `spond/`
+The library's API documentation is generated from the docstrings in `src/spond`
 using [pdoc](https://pdoc.dev/) and published to GitHub Pages on every push
 to `main`:
 
 **[https://olen.github.io/Spond/](https://olen.github.io/Spond/)**
 
-To browse the same docs locally (useful when iterating on docstrings),
-install the dev dependencies and start the pdoc dev server:
+To browse docs locally (useful when iterating on docstrings),
+start the pdoc dev server:
 
 ```shell
-poetry install
-poetry run pdoc --docformat numpy ./spond
+uv run pdoc --docformat numpy spond
 ```
 
 A browser tab opens at `http://localhost:8080` with a searchable, navigable
@@ -136,16 +137,12 @@ next to each one. Pages update automatically when the docstrings change.
 To generate static HTML instead:
 
 ```shell
-poetry run pdoc --docformat numpy -o docs/ ./spond
+uv run pdoc --docformat numpy -o docs/ spond
 ```
 
 The `--docformat numpy` flag parses NumPy-style `Parameters`, `Returns`, and
 `Raises` sections as structured lists — omit it and the param list renders as
 one flat paragraph.
-
-The leading `./` is important when developing inside the repo — without it,
-pdoc would document the *installed* `spond` package from `site-packages`
-rather than your local checkout.
 
 ## Contributing
 
