@@ -15,6 +15,8 @@ from spond.club import SpondClub
 from spond.spond import Spond
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from spond import JSONDict
 
 
@@ -24,14 +26,14 @@ MOCK_PAYLOAD = {"accepted": "false", "declineMessage": "sick cannot make it"}
 
 
 # Mock the `require_authentication` decorator to bypass authentication
-def mock_require_authentication(func):
-    async def wrapper(*args, **kwargs):
+def mock_require_authentication(func: Callable) -> Callable:
+    async def wrapper(*args, **kwargs) -> Callable:
         return await func(*args, **kwargs)
 
     return wrapper
 
 
-_SpondBase.require_authentication = mock_require_authentication(Spond.get_event)
+_SpondBase.require_authentication = mock_require_authentication(Spond.get_event)  # type: ignore[method-assign]
 
 
 @pytest.fixture
@@ -52,7 +54,9 @@ class TestEventMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_event__happy_path(self, mock_get, mock_token) -> None:
+    async def test_get_event__happy_path(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """`get_event()` fetches the singular `sponds/{uid}` endpoint
         (not the list endpoint with filters), so it is not constrained
         by `get_events()`'s default `max_events` cap or
@@ -82,7 +86,7 @@ class TestEventMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_event__not_found_raises_keyerror(
-        self, mock_get, mock_token
+        self, mock_get: MagicMock, mock_token: str
     ) -> None:
         """A 404 from the singular endpoint surfaces as KeyError."""
 
@@ -98,7 +102,7 @@ class TestEventMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_event__api_error_raises_valueerror(
-        self, mock_get, mock_token
+        self, mock_get: MagicMock, mock_token: str
     ) -> None:
         """Other non-2xx responses surface as ValueError with the status."""
 
@@ -118,7 +122,7 @@ class TestEventMethods:
     @pytest.mark.parametrize("uid", ["", None])
     @patch("aiohttp.ClientSession.get")
     async def test_get_event__blank_id_raises_keyerror(
-        self, mock_get, uid, mock_token
+        self, mock_get: MagicMock, uid: str, mock_token: str
     ) -> None:
         """A blank `uid` would request the list endpoint `sponds/`, so it is
         rejected before any HTTP call."""
@@ -133,7 +137,7 @@ class TestEventMethods:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     async def test_get_event__logs_in_when_unauthenticated(
-        self, mock_get, mock_token
+        self, mock_get: MagicMock, mock_token: str
     ) -> None:
         """`get_event()` as the first call on a fresh client logs in first."""
 
@@ -142,7 +146,7 @@ class TestEventMethods:
         async def fake_login() -> None:
             s.token = mock_token
 
-        s.login = AsyncMock(side_effect=fake_login)
+        s.login = AsyncMock(side_effect=fake_login)  # type: ignore[method-assign]
         mock_get.return_value.__aenter__.return_value.ok = True
         mock_get.return_value.__aenter__.return_value.status = 200
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(
@@ -161,7 +165,7 @@ class TestEventMethods:
     @patch("aiohttp.ClientSession.post")
     @patch("aiohttp.ClientSession.get")
     async def test_update_event__returns_api_response(
-        self, mock_get, mock_post, mock_token
+        self, mock_get: MagicMock, mock_post: MagicMock, mock_token: str
     ) -> None:
         """`update_event()` should return the POST response, not the cached
         events list (regression test for #239)."""
@@ -326,7 +330,9 @@ class TestEventMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.put")
-    async def test_change_response(self, mock_put, mock_payload, mock_token) -> None:
+    async def test_change_response(
+        self, mock_put: MagicMock, mock_payload: JSONDict, mock_token: str
+    ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -424,7 +430,7 @@ class TestGroupMethods:
 
     @pytest.mark.asyncio
     async def test_get_group__happy_path(
-        self, mock_groups: list[JSONDict], mock_token
+        self, mock_groups: list[JSONDict], mock_token: str
     ) -> None:
         """Test that a valid `id` returns the matching group."""
 
@@ -440,7 +446,7 @@ class TestGroupMethods:
 
     @pytest.mark.asyncio
     async def test_get_group__no_match_raises_exception(
-        self, mock_groups: list[JSONDict], mock_token
+        self, mock_groups: list[JSONDict], mock_token: str
     ) -> None:
         """Test that a non-matched `id` raises KeyError."""
 
@@ -453,7 +459,7 @@ class TestGroupMethods:
 
     @pytest.mark.asyncio
     async def test_get_group__blank_id_raises_exception(
-        self, mock_groups: list[JSONDict], mock_token
+        self, mock_groups: list[JSONDict], mock_token: str
     ) -> None:
         """Test that a blank `id` raises KeyError."""
 
@@ -466,7 +472,7 @@ class TestGroupMethods:
 
     @pytest.mark.asyncio
     async def test_get_group__no_groups_available_raises_keyerror(
-        self, mock_token
+        self, mock_token: str
     ) -> None:
         """`get_groups()` is documented to return None when no groups exist;
         `get_group()` should surface this as KeyError, not TypeError."""
@@ -474,7 +480,8 @@ class TestGroupMethods:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         s.groups = None
-        s.get_groups = AsyncMock()  # leaves self.groups as None
+        s.get_groups = AsyncMock()  # type: ignore[method-assign]
+        # leaves self.groups as None
 
         with pytest.raises(KeyError):
             await s.get_group("ID1")
@@ -486,7 +493,7 @@ class TestSendMessage:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post", new_callable=AsyncMock)
     async def test_send_message__continues_chat_when_chat_id_given(
-        self, mock_post, mock_token
+        self, mock_post: MagicMock, mock_token: str
     ) -> None:
         """With `chat_id`, the call should route through `_continue_chat()`
         and properly await it (regression: the await was missing)."""
@@ -509,7 +516,7 @@ class TestSendMessage:
 
     @pytest.mark.asyncio
     async def test_send_message__missing_args_raises_valueerror(
-        self, mock_token
+        self, mock_token: str
     ) -> None:
         """Without `chat_id` and without both `user` and `group_uid`, the
         call should raise rather than silently return a sentinel dict."""
@@ -531,7 +538,7 @@ class TestSendMessage:
 class TestExportMethod:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_export(self, mock_get, mock_token) -> None:
+    async def test_get_export(self, mock_get: MagicMock, mock_token: str) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
 
@@ -785,7 +792,9 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_posts__happy_path(self, mock_get, mock_token) -> None:
+    async def test_get_posts__happy_path(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that get_posts returns posts from the API."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -815,7 +824,9 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_posts__with_group_id(self, mock_get, mock_token) -> None:
+    async def test_get_posts__with_group_id(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that group_id is passed as a query parameter."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -844,7 +855,9 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_posts__custom_max(self, mock_get, mock_token) -> None:
+    async def test_get_posts__custom_max(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that max_posts parameter is respected."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -859,7 +872,9 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_posts__no_comments(self, mock_get, mock_token) -> None:
+    async def test_get_posts__no_comments(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that include_comments=False is passed correctly."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -874,7 +889,9 @@ class TestPostMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
-    async def test_get_posts__api_error_raises(self, mock_get, mock_token) -> None:
+    async def test_get_posts__api_error_raises(
+        self, mock_get: MagicMock, mock_token: str
+    ) -> None:
         """Test that a failed API response raises ValueError."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
@@ -1190,7 +1207,9 @@ class TestLogin:
             ),
         ],
     )
-    def test_extract_access_token__happy_path(self, login_result, expected) -> None:
+    def test_extract_access_token__happy_path(
+        self, login_result: JSONDict, expected: str
+    ) -> None:
         assert _SpondBase._extract_access_token(login_result) == expected
 
     @pytest.mark.parametrize(
@@ -1203,7 +1222,9 @@ class TestLogin:
             {"accessToken": {"token": None}},
         ],
     )
-    def test_extract_access_token__bad_shape_raises(self, login_result) -> None:
+    def test_extract_access_token__bad_shape_raises(
+        self, login_result: JSONDict
+    ) -> None:
         with pytest.raises(AuthenticationError):
             _SpondBase._extract_access_token(login_result)
 
@@ -1227,7 +1248,7 @@ class TestLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__happy_path(self, mock_post) -> None:
+    async def test_login__happy_path(self, mock_post: MagicMock) -> None:
         mock_response = {
             "accessToken": {"token": "ABC", "expiration": "2026-05-14T12:00:00Z"},
             "refreshToken": {"token": "REF", "expiration": "2026-08-11T12:00:00Z"},
@@ -1248,7 +1269,7 @@ class TestLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__error_response_raises(self, mock_post) -> None:
+    async def test_login__error_response_raises(self, mock_post: MagicMock) -> None:
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
             return_value={"error": "Invalid credentials"}
         )
@@ -1264,7 +1285,7 @@ class TestClubLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__happy_path(self, mock_post) -> None:
+    async def test_login__happy_path(self, mock_post: MagicMock) -> None:
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
             return_value={"loginToken": "CLUB"}
         )
@@ -1286,7 +1307,9 @@ class TestClubLogin:
             {"loginToken": None},
         ],
     )
-    def test_extract_access_token__bad_shape_raises(self, login_result) -> None:
+    def test_extract_access_token__bad_shape_raises(
+        self, login_result: JSONDict
+    ) -> None:
         with pytest.raises(AuthenticationError):
             SpondClub._extract_access_token(login_result)
 

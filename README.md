@@ -164,6 +164,17 @@ one flat paragraph.
 
 ## Contributing
 
+The project uses [ruff](https://docs.astral.sh/ruff/) for formatting and linting.
+Contributors should run checks on contributed code: 
+
+```shell
+uv run ruff format
+uv run ruff check
+uv run ruff check --fix  # autofix where possible
+uv run mypy .
+```
+These checks are enforced on PRs.
+
 ### Branches and releases
 
 - `main` has the current version. Most PRs should go there.
