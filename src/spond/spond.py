@@ -20,9 +20,8 @@ from . import (
 )
 from .base import _SpondBase
 from .chat import Chat
-from .comment import Comment
 from .event import Event, event_from_api
-from .group import Group
+from .group import Group, group_from_api
 from .lineup import Formation
 from .person import Guardian, Member
 from .post import Post
@@ -138,8 +137,7 @@ class Spond(_SpondBase):
 
         The chat API lives on a separate host and uses its own short-lived
         token (`self._auth`) rather than the regular Bearer token used by the
-        core API. This method is called lazily by `get_messages`,
-        `send_message`, and `_continue_chat` on their first use; the resulting
+        core API. This method is called the first time the chat is used; the resulting
         `self._chat_url` and `self._auth` are cached for the lifetime of the
         client.
         """
@@ -190,7 +188,7 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}groups/"
         async with self._request("get", url) as r:
-            self.groups = [Group.model_validate(group) for group in await r.json()]
+            self.groups = [group_from_api(group, self) for group in await r.json()]
         return self.groups
 
     @_SpondBase.require_authentication
@@ -367,7 +365,9 @@ class Spond(_SpondBase):
             params["prevId"] = prev_id
 
         async with self._request("get", url, params=params) as r:
-            self.posts = [Post.model_validate(post) for post in await r.json()]
+            self.posts = [
+                Post.model_validate(post)._connect(self) for post in await r.json()
+            ]
         return self.posts
 
     @_SpondBase.require_authentication
@@ -416,7 +416,9 @@ class Spond(_SpondBase):
             "body": body,
             "media": [],
         }
-        return Post.model_validate(await self._post_authenticated(url, data))
+        return Post.model_validate(await self._post_authenticated(url, data))._connect(
+            self
+        )
 
     @_SpondBase.require_authentication
     async def create_poll(
@@ -485,33 +487,7 @@ class Spond(_SpondBase):
             },
         }
         created = await self._post_authenticated(f"{self.api_url}posts", data)
-        return Post.model_validate(created)
-
-    @_SpondBase.require_authentication
-    async def create_post_comment(self, post_id: str, text: str) -> Comment:
-        """Add a comment to a group wall post.
-
-        Parameters
-        ----------
-        post_id : str
-            UID of the post to comment on, e.g. a `uid` from `get_posts()` or
-            `create_post()`.
-        text : str
-            Comment text.
-
-        Returns
-        -------
-        Comment
-            The created comment.
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-        url = f"{self.api_url}posts/{post_id}/comments"
-        data: JSONDict = {"text": text, "notifications": {"mentions": []}}
-        return Comment.model_validate(await self._post_authenticated(url, data))
+        return Post.model_validate(created)._connect(self)
 
     async def _post_authenticated(self, url: str, data: JSONDict) -> JSONDict:
         """POST `data` as JSON to `url` and return the decoded response.
@@ -523,6 +499,15 @@ class Spond(_SpondBase):
         """
         async with self._request("post", url, json=data) as r:
             return await r.json()
+
+    async def _send_chat_message(self, data: JSONDict) -> None:
+        """Send a message to the chat server, and log in there first if needed."""
+        if self._auth is None:
+            await self._login_chat()
+        url = f"{self._chat_url}/messages"
+        headers = {"auth": self._auth}
+        async with self._request("post", url, json=data, headers=headers):  # type: ignore[arg-type]
+            pass
 
     @_SpondBase.require_authentication
     async def get_messages(self, max_chats: int = 100) -> list[Chat]:
@@ -560,121 +545,11 @@ class Spond(_SpondBase):
             headers={"auth": self._auth},  # type: ignore[dict-item]
             params={"max": str(max_chats)},
         ) as r:
-            self.messages = [Chat.model_validate(chat) for chat in await r.json()]
+            chats = [Chat.model_validate(chat) for chat in await r.json()]
+        for chat in chats:
+            chat._client = self
+        self.messages = chats
         return self.messages
-
-    @_SpondBase.require_authentication
-    async def _continue_chat(self, chat_id: str, text: str) -> JSONDict:
-        """Append a text message to an existing chat thread.
-
-        Internal helper used by `send_message` when called with `chat_id`.
-        Performs the lazy chat-server login (`_login_chat`) on first use.
-
-        Parameters
-        ----------
-        chat_id : str
-            Identifier of the existing chat to continue.
-        text : str
-            Message body to send.
-
-        Returns
-        -------
-        JSONDict
-            The Spond API response for the send operation.
-        """
-        if not self._auth:
-            await self._login_chat()
-        url = f"{self._chat_url}/messages"
-        data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        async with self._request(
-            "post",
-            url,
-            json=data,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-        ) as r:
-            return await r.json()
-
-    @_SpondBase.require_authentication
-    async def send_message(
-        self,
-        text: str,
-        user: str | None = None,
-        group_uid: str | None = None,
-        chat_id: str | None = None,
-    ) -> JSONDict:
-        """Send a chat message, either continuing an existing thread or
-        starting a new one.
-
-        Two calling patterns:
-
-        - **Continue an existing chat**: pass `chat_id` (the recipient and
-          group context are inferred from the existing thread). `user` and
-          `group_uid` are ignored.
-        - **Start a new chat**: pass both `user` (the recipient) and
-          `group_uid` (the group context the chat belongs to). The user is
-          resolved via `get_person()` to find the underlying profile id.
-
-        Parameters
-        ----------
-        text : str
-            Message body to send.
-        user : str, optional
-            Recipient identifier when starting a new chat. Accepts the same
-            forms as `get_person()`: member id, email, full name, or
-            profile id. Required when `chat_id` is not given.
-        group_uid : str, optional
-            UID of the group that scopes the new chat. Required when `chat_id`
-            is not given.
-        chat_id : str, optional
-            Identifier of an existing chat to continue. When provided,
-            `user` and `group_uid` are not consulted.
-
-        Returns
-        -------
-        JSONDict
-            The Spond API response for the send operation.
-
-        Raises
-        ------
-        ValueError
-            Neither `chat_id` nor both of `user`/`group_uid` were supplied —
-            the call has no way to identify the target chat. Also raised if
-            the recipient has no Spond account.
-        SpondAPIError
-            Raised when the request to the API fails.
-        PersonNotFoundError
-            `user` was given but doesn't match any member or guardian in any
-            of the authenticated user's groups (propagated from
-            `get_person`).
-        """
-        if self._auth is None:
-            await self._login_chat()
-
-        if chat_id is not None:
-            return await self._continue_chat(chat_id, text)
-        if group_uid is None or user is None:
-            raise ValueError(
-                "send_message requires either chat_id (to continue an existing "
-                "chat) or both user and group_uid (to start a new one)."
-            )
-
-        user_obj = await self.get_person(user)
-        if user_obj.profile is None:
-            raise ValueError(f"{user_obj.full_name} has no Spond account.")
-        url = f"{self._chat_url}/messages"
-        data = {
-            "text": text,
-            "type": "TEXT",
-            "recipient": user_obj.profile.uid,
-            "groupId": group_uid,
-        }
-        async with self._request(
-            "post",
-            url,
-            json=data,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-        ) as r:
-            return await r.json()
 
     @_SpondBase.require_authentication
     async def get_events(
@@ -950,60 +825,3 @@ class Spond(_SpondBase):
                 raise EventNotFoundError(f"No event with id='{uid}'.")
             await self._raise_if_failed(r)
             return await r.json()
-
-    @_SpondBase.require_authentication
-    async def update_member(self, group_id: str, member: JSONDict) -> JSONDict:
-        """Update member details.
-
-        Subject to authenticated user's access permissions.
-
-        First get the member data with either get_groups() or get_person(),
-        modify some values then write back with this method.
-
-        Parameters
-        ----------
-        group_id : str
-            Group ID of the member
-        member : JSONDict
-            Member data to update
-
-        Returns
-        -------
-        JSONDict
-            The updated member data as returned by the Spond API.
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-
-        url = f"{self.api_url}group/{group_id}/member"
-        async with self._request("post", url, json=member) as r:
-            return await r.json()
-
-    @_SpondBase.require_authentication
-    async def get_members_xlsx(self, group_id: str) -> bytes:
-        """Get Excel spreadsheet with member details
-
-        An Excel spreadsheet with all member data can be downloaded from the Spond website.
-        This fetches that same Excel file.
-
-        Parameters
-        ----------
-        group_id : str
-            Group ID of the members
-
-        Returns
-        -------
-        bytes
-            XLSX binary data.
-
-        Raises
-        ------
-        SpondAPIError
-            Raised when the request to the API fails.
-        """
-        url = f"{self.api_url}group/{group_id}/exportMembers"
-        async with self._request("get", url) as r:
-            return await r.read()

@@ -1,4 +1,4 @@
-"""Base class for models that can be changed and saved."""
+"""Base classes for models that can send requests."""
 
 from __future__ import annotations
 
@@ -14,24 +14,10 @@ if TYPE_CHECKING:
     from .spond import Spond
 
 
-class SaveableModel(SpondModel):
-    """A model with `save()` and `update()`.
-
-    It remembers the contents it last got from Spond, so that `save()` can find
-    out what has changed since then.
-    """
-
-    _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset()
-    """Fields that `save()` doesn't send, and that Spond leaves out of its reply."""
+class ConnectedModel(SpondModel):
+    """A model that knows which client it was fetched with."""
 
     _client: Spond | None = PrivateAttr(default=None)
-    _saved: JSONDict = PrivateAttr(default_factory=dict)
-
-    def _connect(self, client: Spond) -> Self:
-        """Attach the client, and remember the current contents as saved."""
-        self._client = client
-        self._saved = self._contents()
-        return self
 
     @property
     def _connected_client(self) -> Spond:
@@ -40,6 +26,25 @@ class SaveableModel(SpondModel):
                 f"This {type(self).__name__} was not fetched with a `Spond` client."
             )
         return self._client
+
+
+class SaveableModel(ConnectedModel):
+    """A model with `save()` and `update()`.
+
+    It remembers the contents it last got from Spond, so that `save()` can find
+    out what has changed since then.
+    """
+
+    _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset()
+    """Fields that `save()` neither sends nor takes over from Spond's reply."""
+
+    _saved: JSONDict = PrivateAttr(default_factory=dict)
+
+    def _connect(self, client: Spond) -> Self:
+        """Attach the client, and remember the current contents as saved."""
+        self._client = client
+        self._saved = self._contents()
+        return self
 
     async def save(self) -> None:
         """Save the changes you have made to this object.

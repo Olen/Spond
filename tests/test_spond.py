@@ -22,7 +22,6 @@ from spond import (
 )
 from spond.base import _SpondBase
 from spond.club import SpondClub, Transaction
-from spond.comment import Comment
 from spond.event import Event
 from spond.group import Group
 from spond.lineup import Formation
@@ -184,57 +183,6 @@ class TestEventMethods:
             == f"Bearer {mock_token}"
         )
 
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_update_member(
-        self, mock_put: MagicMock, mock_payload: JSONDict, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_response_data = {
-            "createdTime": "2022-11-02T22:06:35Z",
-            "email": "james@foo.com",
-            "firstName": "James",
-            "lastName": "Smith",
-            "phoneNumber": "+1655552020",
-        }
-        mock_put.return_value.__aenter__.return_value.status = 200
-        mock_put.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=mock_response_data
-        )
-
-        response = await s.update_member(group_id="GID1", member=mock_payload)
-        await s.clientsession.close()
-
-        mock_url = "https://api.spond.com/core/v1/group/GID1/member"
-        mock_put.assert_called_once_with(
-            mock_url,
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-            json=mock_payload,
-        )
-        assert response == mock_response_data
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_update_member__api_error_raises(
-        self, mock_post: MagicMock, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        mock_post.return_value.__aenter__.return_value.ok = False
-        mock_post.return_value.__aenter__.return_value.status = 403
-        mock_post.return_value.__aenter__.return_value.text = AsyncMock(
-            return_value="Forbidden"
-        )
-
-        with pytest.raises(SpondAPIError, match="403"):
-            await s.update_member(group_id="GID1", member={"id": "M1"})
-        await s.clientsession.close()
-
 
 class TestGroupMethods:
     GROUP_WITH_GUARDIAN: JSONDict = {
@@ -366,116 +314,6 @@ class TestGroupMethods:
 
             with pytest.raises(PersonNotFoundError):
                 await s.get_person("")
-
-
-class TestSendMessage:
-    @pytest.mark.asyncio
-    async def test_recipient_without_account_raises(self, mock_token: str) -> None:
-        member = {"id": "M1", "firstName": "Kari", "lastName": "Nordmann"}
-        async with Spond(MOCK_USERNAME, MOCK_PASSWORD) as s:
-            s.token = mock_token
-            s._auth = "MOCK_CHAT_AUTH"
-            s.groups = [Group.model_validate({"id": "GID1", "members": [member]})]
-
-            with pytest.raises(ValueError, match="Kari Nordmann has no Spond account"):
-                await s.send_message("Hi", user="M1", group_uid="GID1")
-
-    """Tests for `Spond.send_message()` — covers the fixes in #238."""
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
-    async def test_send_message__continues_chat_when_chat_id_given(
-        self, mock_post: MagicMock, mock_token: str
-    ) -> None:
-        """With `chat_id`, the call should route through `_continue_chat()`
-        and properly await it (regression: the await was missing)."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        s._auth = "MOCK_CHAT_AUTH"
-        s._chat_url = "https://chat.example.invalid"
-
-        api_response = {"ok": True, "messageId": "MID1"}
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=api_response
-        )
-
-        result = await s.send_message(text="hello", chat_id="CHAT1")
-        await s.clientsession.close()
-
-        assert result == api_response  # was a coroutine before the fix
-        mock_post.assert_called_once()
-        _, kwargs = mock_post.call_args
-        assert kwargs["json"] == {"chatId": "CHAT1", "text": "hello", "type": "TEXT"}
-
-    @pytest.mark.asyncio
-    async def test_send_message__missing_args_raises_valueerror(
-        self, mock_token: str
-    ) -> None:
-        """Without `chat_id` and without both `user` and `group_uid`, the
-        call should raise rather than silently return a sentinel dict."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        s._auth = "MOCK_CHAT_AUTH"
-        s._chat_url = "https://chat.example.invalid"
-
-        with pytest.raises(ValueError, match="chat_id"):
-            await s.send_message(text="hello")
-
-        with pytest.raises(ValueError, match="user and group_uid"):
-            await s.send_message(text="hello", user="USER1")
-
-        with pytest.raises(ValueError, match="user and group_uid"):
-            await s.send_message(text="hello", group_uid="GROUP1")
-
-        await s.clientsession.close()
-
-
-class TestExportMembersMethod:
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_export_members(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_binary = b"\x68\x65\x6c\x6c\x6f\x77\x6f\x72\x6c\x64"  # helloworld
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.read = AsyncMock(
-            return_value=mock_binary
-        )
-
-        data = await s.get_members_xlsx(group_id="GID1")
-        await s.clientsession.close()
-
-        mock_url = "https://api.spond.com/core/v1/group/GID1/exportMembers"
-        mock_get.assert_called_once_with(
-            mock_url,
-            headers={
-                "content-type": "application/json",
-                "Authorization": f"Bearer {mock_token}",
-            },
-        )
-        assert data == mock_binary
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.get")
-    async def test_get_export_members__api_error_raises(
-        self, mock_get: MagicMock, mock_token: str
-    ) -> None:
-        """A failed request must not be returned as spreadsheet data."""
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-
-        mock_get.return_value.__aenter__.return_value.ok = False
-        mock_get.return_value.__aenter__.return_value.status = 403
-        mock_get.return_value.__aenter__.return_value.text = AsyncMock(
-            return_value="Forbidden"
-        )
-
-        with pytest.raises(SpondAPIError, match="403"):
-            await s.get_members_xlsx(group_id="GID1")
-        await s.clientsession.close()
 
 
 class TestLineupMethods:
@@ -839,25 +677,6 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_post_comment__happy_path(
-        self, mock_post: MagicMock, mock_token: str
-    ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        self._mock_post_response(mock_post, {"id": "C1", "text": "Hi"})
-
-        result = await s.create_post_comment("POST1", "Hi")
-        await s.clientsession.close()
-
-        mock_post.assert_called_once_with(
-            "https://api.spond.com/core/v1/posts/POST1/comments",
-            json={"text": "Hi", "notifications": {"mentions": []}},
-            headers=self.MOCK_HEADERS,
-        )
-        assert result == Comment(id="C1", text="Hi")
-
-    @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post")
     async def test_create_event__invites_nobody_by_default(
         self, mock_post: MagicMock, mock_token: str
     ) -> None:
@@ -965,12 +784,8 @@ class TestFailedRequests:
             ("get_posts", []),
             ("get_messages", []),
             ("get_formations", []),
-            ("get_members_xlsx", ["GID1"]),
-            ("send_message", ["Hi", None, None, "CHAT1"]),
             ("create_post", ["GID1", "Title", "Body"]),
             ("create_poll", ["GID1", "Q?", ["A"], datetime(2027, 1, 20, tzinfo=UTC)]),
-            ("create_post_comment", ["POST1", "Hi"]),
-            ("update_member", ["GID1", {"id": "M1"}]),
         ],
     )
     async def test_spond(
@@ -985,43 +800,6 @@ class TestFailedRequests:
         await s.clientsession.close()
 
         assert s.groups is s.events is s.posts is s.messages is s.profile is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("method", "kwargs", "path"),
-        [
-            ("get_messages", {}, "/chats/"),
-            ("send_message", {"text": "Hi", "chat_id": "CHAT1"}, "/messages"),
-            (
-                "send_message",
-                {"text": "Hi", "user": "M1", "group_uid": "GID1"},
-                "/messages",
-            ),
-        ],
-    )
-    async def test_chat_when_already_logged_in(
-        self,
-        method: str,
-        kwargs: JSONDict,
-        path: str,
-        monkeypatch: pytest.MonkeyPatch,
-        mock_token: str,
-    ) -> None:
-        request = self._fail_all_requests(monkeypatch)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.token = mock_token
-        s._auth = "MOCK_CHAT_AUTH"
-        s._chat_url = "https://chat.example.invalid"
-        member = {"id": "M1", "profile": {"id": "PROFILE1"}}
-        s.groups = [Group.model_validate({"id": "GID1", "members": [member]})]
-
-        with pytest.raises(SpondAPIError, match="401: Not authenticated"):
-            await getattr(s, method)(**kwargs)
-        await s.clientsession.close()
-
-        request.assert_called_once()
-        assert request.call_args.args == (f"https://chat.example.invalid{path}",)
-        assert request.call_args.kwargs["headers"] == {"auth": "MOCK_CHAT_AUTH"}
 
     @pytest.mark.asyncio
     async def test_club_transactions(

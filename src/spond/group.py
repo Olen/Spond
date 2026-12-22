@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import Field
 
+from . import JSONDict
 from ._model import SpondModel
+from ._saveable import ConnectedModel
 from .person import Member, PersonProfile
+
+if TYPE_CHECKING:
+    from .spond import Spond
 
 
 class Subgroup(SpondModel):
@@ -47,7 +53,7 @@ class FieldDef(SpondModel):
     locked: bool = False
 
 
-class Group(SpondModel):
+class Group(ConnectedModel):
     """A group that the logged in user belongs to."""
 
     uid: str = Field(alias="id")
@@ -78,3 +84,26 @@ class Group(SpondModel):
 
     def __str__(self) -> str:
         return f"Group(uid={self.uid!r}, name={self.name!r})"
+
+    async def get_members_xlsx(self) -> bytes:
+        """Return Spond's own Excel file with the members and their details.
+
+        It is the same file as in the web client.
+
+        ```python
+        Path("members.xlsx").write_bytes(await group.get_members_xlsx())
+        ```
+        """
+        client = self._connected_client
+        url = f"{client.api_url}group/{self.uid}/exportMembers"
+        async with client._request("get", url) as r:
+            return await r.read()
+
+
+def group_from_api(data: JSONDict, client: Spond) -> Group:
+    """Return a `Group`, with members that can be changed."""
+    group = Group.model_validate(data)
+    group._client = client
+    for member in group.members:
+        member._connect_to_group(client, group.uid)
+    return group

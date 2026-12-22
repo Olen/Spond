@@ -34,8 +34,7 @@ def find_field_id(group: Group, field_name: str) -> str | None:
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
-    try:
+    async with spond.Spond(username=username, password=password) as s:
         group = await s.get_group(group_id)
         member = find_member(group, FIRST_NAME)
         field_id = find_field_id(group, FIELD_NAME)
@@ -45,12 +44,9 @@ async def main() -> None:
         elif field_id is None:
             print(f"Could not find a custom field called {FIELD_NAME}")
         else:
-            member.custom_fields = {**member.custom_fields, field_id: NEW_VALUE}
-            data = member.model_dump(mode="json", exclude_unset=True)
-            await s.update_member(group_id, data)
+            member.custom_fields[field_id] = NEW_VALUE
+            await member.save()
             print(f"Updated {member.full_name}")
-    finally:
-        await s.clientsession.close()
 
 
 asyncio.run(main())

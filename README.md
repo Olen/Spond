@@ -114,7 +114,7 @@ These errors are all a `SpondError`, and can be imported from `spond`:
 
 Wrong arguments raise `ValueError`, and connection problems raise the errors from `aiohttp`.
 
-## Changing events
+## Making changes
 
 ```python
 event = await s.get_event(uid)
@@ -133,13 +133,32 @@ await event.update(description="Bring water", rsvp_date=None)
 - Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
 - `refresh()` fetches the event again, and drops changes you have not saved.
 
-Events also have these methods:
+`save()` and `update()` work the same way for events, posts and members.
+
+### Events
 
 - `invite(member_uids)` or `invite(invite_all=True)`: invite members. Invitations are sent immediately, and those who are already invited stay invited.
 - `change_response(member_uid, accepted, decline_message="")`: accept or decline for a member.
 - `cancel(notify=False, reason="")`: cancel the event. Nobody is told unless you use `notify=True`.
 - `get_attendance_xlsx()`: Spond's Excel report of the attendance.
 - `get_lineups()`: the line-ups, if the event is a `Match`. Only the event's hosts and the group's administrators can see them.
+
+### Posts and polls
+
+- `add_comment(text)`: write a comment.
+- `delete()`: delete the post. This can't be undone.
+
+### People, groups and chats
+
+- `member.send_message(text)` and `guardian.send_message(text)`: send a message to one person. They need to have a Spond account.
+- `chat.send(text)`: send a message in a chat from `get_messages()`.
+- `group.get_members_xlsx()`: Spond's Excel file with all the members.
+
+```python
+kari = await s.get_person("Kari Nordmann")
+await kari.update(phone_number="+4791234567")
+await kari.send_message("I have updated your phone number")
+```
 
 ## Key methods
 
@@ -159,10 +178,6 @@ Get a member's details.
 Get chats, limited to 100 by default.
 Optional parameter allows more events to be returned.
 
-### send_message(text, user=None, group_uid=None, chat_id=None)
-Send a message with content `text`.
-Either specify an existing `chat_id`, or both `user` and `group_uid` for a new chat.
-
 ### get_formations()
 Get Spond's catalogue of formation templates, used to resolve the `formation_uid` of a line-up to a name such as `4-4-2`.
 
@@ -177,9 +192,6 @@ Publish a post on a group wall. Members are notified as for any other post.
 Publish a poll on a group wall. `options` is a list of answers, and `due` must be a timezone-aware datetime.
 Members are notified as for any other poll.
 
-### create_post_comment(post_id, text)
-Add a comment to a post.
-
 ### create_event(group_id, heading, start, end=None, description="", member_ids=None, invite_all=False, comments_disabled=False)
 Create an event. `start` and `end` must be timezone-aware datetimes.
 Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
@@ -187,14 +199,6 @@ Invitations are sent immediately.
 
 ### get_profile()
 Retrieve information connected to the user's account.
-
-### update_member()
-Change details about a member. First use get_groups() to get all the member details,
-find the member you want to change and make the changes, then use this method to
-update in Spond.
-
-### get_members_xlsx()
-Get the Excel member export that is downloadable from the Spond web page.
 
 ## Example scripts
 

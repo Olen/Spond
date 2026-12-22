@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import TYPE_CHECKING, ClassVar
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from . import JSONDict
 from ._model import LenientDate, SpondModel, join_names
+from ._saveable import ConnectedModel, SaveableModel
+
+if TYPE_CHECKING:
+    from .spond import Spond
 
 
 class PersonProfile(SpondModel):
@@ -23,15 +28,17 @@ class PersonProfile(SpondModel):
     unable_to_reach: bool = False
 
 
-class Person(SpondModel):
+class Person(ConnectedModel):
     """What members and guardians have in common."""
 
-    uid: str = Field(alias="id")
+    _group_uid: str = PrivateAttr(default="")
+
+    uid: str = Field(alias="id", frozen=True)
     first_name: str = ""
     last_name: str = ""
     email: str | None = None
     phone_number: str | None = None
-    profile: PersonProfile | None = None
+    profile: PersonProfile | None = Field(default=None, frozen=True)
     """The person's account. None if they don't have one, for example children."""
 
     @property
@@ -42,23 +49,59 @@ class Person(SpondModel):
     def __str__(self) -> str:
         return f"{type(self).__name__}(uid={self.uid!r}, name={self.full_name!r})"
 
+    async def send_message(self, text: str) -> None:
+        """Send a message to this person, in a chat with only the two of you.
+
+        Raises
+        ------
+        ValueError
+            The person has no Spond account.
+        SpondAPIError
+            The request failed.
+        """
+        if self.profile is None:
+            raise ValueError(f"{self.full_name} has no Spond account.")
+        await self._connected_client._send_chat_message(
+            {
+                "text": text,
+                "type": "TEXT",
+                "recipient": self.profile.uid,
+                "groupId": self._group_uid,
+            }
+        )
+
 
 class Guardian(Person):
-    """A guardian of a member. Can answer events for the member."""
+    """A guardian of a member. Can answer events for the member.
+
+    Guardians can't be changed with this library.
+    """
 
 
-class Member(Person):
-    """A member of a group."""
+class Member(Person, SaveableModel):
+    """A member of a group.
 
-    created_time: datetime | None = None
+    Change the fields you want, and call `save()`:
+
+    ```python
+    member = await s.get_person("Kari Nordmann")
+    member.phone_number = "+4791234567"
+    await member.save()
+    ```
+    """
+
+    _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset({"guardians"})
+
+    created_time: datetime | None = Field(default=None, frozen=True)
     date_of_birth: LenientDate = None
     gender: str | None = None
     nationality: str | None = None
     country: str | None = None
     address: list[str | None] = Field(default_factory=list)
-    """The parts of the address. Parts that are not filled in are None."""
+    """The four parts of the address. Parts that are not filled in are None. Set all
+    of them to `""` to remove the address."""
     image_url: str | None = None
-    guardians: list[Guardian] = Field(default_factory=list)
+    guardians: list[Guardian] = Field(default_factory=list, frozen=True)
     subgroup_uids: list[str] = Field(default_factory=list, alias="subGroups")
     role_uids: list[str] = Field(default_factory=list, alias="roles")
     respondent: bool = False
@@ -66,3 +109,15 @@ class Member(Person):
     custom_fields: JSONDict = Field(default_factory=dict, alias="fields")
     """Values of the group's custom fields. The keys are the `uid`s in
     `Group.field_defs`."""
+
+    def _connect_to_group(self, client: Spond, group_uid: str) -> None:
+        self._connect(client)
+        self._group_uid = group_uid
+        for guardian in self.guardians:
+            guardian._client = client
+            guardian._group_uid = group_uid
+
+    async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
+        url = f"{client.api_url}group/{self._group_uid}/member"
+        async with client._request("post", url, json={"id": self.uid, **changes}) as r:
+            return await r.json()
