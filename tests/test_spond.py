@@ -260,6 +260,56 @@ class TestEventMethods:
         assert payload["matchInfo"]["opponentName"] == expected_opponent
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("key", "current", "new"),
+        [
+            ("description", "Old", ""),
+            ("commentsDisabled", True, False),
+            ("rsvpDate", "2026-12-24T12:00:00Z", None),
+            ("matchInfo", {"teamName": "Us"}, None),
+        ],
+    )
+    @patch("aiohttp.ClientSession.post")
+    @patch("aiohttp.ClientSession.get")
+    async def test_update_event__can_clear_a_field(
+        self,
+        mock_get: MagicMock,
+        mock_post: MagicMock,
+        key: str,
+        current: object,
+        new: object,
+    ) -> None:
+        event = {"id": "ID1", "heading": "Training", key: current}
+
+        payload = await self._update_event_payload(
+            event, {key: new}, mock_get, mock_post
+        )
+
+        assert payload[key] == new
+        assert payload["heading"] == "Training"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("updates", "message"),
+        [
+            ({"descripton": "Typo"}, "descripton"),
+            ({"recipients": {"groupMembers": ["M1"]}}, "invite_to_event"),
+        ],
+    )
+    @patch("aiohttp.ClientSession.post")
+    async def test_update_event__unsupported_key_raises(
+        self, mock_post: MagicMock, updates: JSONDict, message: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = MOCK_TOKEN
+
+        with pytest.raises(ValueError, match=message):
+            await s.update_event("ID1", updates)
+        await s.clientsession.close()
+
+        mock_post.assert_not_called()
+
+    @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.put")
     async def test_change_response(self, mock_put, mock_payload, mock_token) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
