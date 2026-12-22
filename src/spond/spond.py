@@ -769,7 +769,7 @@ class Spond(_SpondBase):
         Returns
         -------
         JSONDict
-             The response from the Spond server which is the Updated memberi
+             The response from the Spond server which is the updated member
              data on success or an error message on failure.
         """
 
@@ -794,7 +794,17 @@ class Spond(_SpondBase):
         Returns:
         -------
             bytes: XLSX binary data
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         url = f"{self.api_url}group/{group_id}/exportMembers"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
+            if not r.ok:
+                error_details = await r.text()
+                raise ValueError(
+                    f"Request failed with status {r.status}: {error_details}"
+                )
             return await r.read()
