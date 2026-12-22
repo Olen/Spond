@@ -772,6 +772,87 @@ class Spond(_SpondBase):
         return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
     @_SpondBase.require_authentication
+    async def invite_to_event(
+        self,
+        uid: str,
+        member_ids: list[str] | None = None,
+        invite_all: bool = False,
+    ) -> JSONDict:
+        """Invite group members to an existing event.
+
+        Invitations are sent immediately. Members who are already invited stay
+        invited. Use either `member_ids` or `invite_all`.
+
+        Spond accepts members who can't respond to events (`respondent` is
+        False in the group's member list), but does not invite them. Check
+        `responses` in the returned event to see who is invited.
+
+        Parameters
+        ----------
+        uid : str
+            UID of the event.
+        member_ids : list[str], optional
+            Member ids to invite (as in `group["members"][i]["id"]`).
+        invite_all : bool, optional
+            Invite every member of the event's group. Defaults to False.
+
+        Returns
+        -------
+        JSONDict
+            The updated event as returned by the Spond API.
+
+        Raises
+        ------
+        ValueError
+            Raised when neither or both of `member_ids` and `invite_all` are
+            given, when a member is not in the event's group, or when the
+            request to the API fails.
+        KeyError
+            Raised when no event with the given id is found.
+        """
+        if invite_all == (member_ids is not None):
+            raise ValueError("Use either `member_ids` or `invite_all`.")
+
+        event = await self.get_event(uid)
+        recipients = event["recipients"]
+        group = recipients["group"]
+        group_member_ids = [member["id"] for member in group["members"]]
+
+        new_ids = group_member_ids if member_ids is None else member_ids
+
+        unknown_ids = [id_ for id_ in new_ids if id_ not in group_member_ids]
+        if unknown_ids:
+            raise ValueError(f"Not members of the event's group: {unknown_ids}")
+
+        # The web client sends the full list of invitees, not only the new ones.
+        invited_ids = self._invited_ids(event)
+        data: JSONDict = {
+            "profiles": recipients.get("profiles", []),
+            "group": {
+                "id": group["id"],
+                "subGroups": [{"id": sub["id"]} for sub in group.get("subGroups", [])],
+            },
+            "groupMembers": [
+                id_ for id_ in group_member_ids if id_ in invited_ids or id_ in new_ids
+            ],
+        }
+        return await self._post_authenticated(
+            f"{self.api_url}sponds/{uid}/recipients", data
+        )
+
+    @staticmethod
+    def _invited_ids(event: JSONDict) -> set[str]:
+        """Return the ids of everyone invited to `event`, whatever they answered."""
+        responses = event["responses"]
+        return {
+            *responses["acceptedIds"],
+            *responses["declinedIds"],
+            *responses["unansweredIds"],
+            *responses["waitinglistIds"],
+            *responses["unconfirmedIds"],
+        }
+
+    @_SpondBase.require_authentication
     async def update_event(self, uid: str, updates: JSONDict) -> JSONDict:
         """Update an existing event by merging changes into the current state.
 

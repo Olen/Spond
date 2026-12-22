@@ -86,6 +86,10 @@ Create an event. `start` and `end` must be timezone-aware datetimes.
 Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
 Invitations are sent immediately.
 
+### invite_to_event(uid, member_ids=None, invite_all=False)
+Invite members to an existing event, for example one created without invitations.
+Use either `member_ids` or `invite_all=True`. Members who are already invited stay invited.
+
 ### get_profile()
 Retrieve information connected to the user's account.
 
