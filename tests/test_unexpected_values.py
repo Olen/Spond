@@ -246,3 +246,46 @@ async def test_field_edited_during_a_save_can_still_not_be_saved(
 
     with pytest.raises(SpondError, match="'location' can't be saved"):
         await event.save()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "recipients",
+    [
+        {"group": {"id": "GID1", "members": "odd"}},
+        {"group": {"id": "GID1", "members": [{"id": "M1"}], "subGroups": "odd"}},
+        {"group": {"id": "GID1", "members": [{"id": "M1"}]}, "profiles": "odd"},
+        {"group": "odd"},
+        "odd",
+    ],
+)
+async def test_invite__raises_when_recipients_are_unclear(
+    recipients: JSONDict, api: FakeApi, client: Spond
+) -> None:
+    api.reply("get", "sponds/E1", {"id": "E1", "recipients": recipients})
+    event = event_from_api({"id": "E1"}, client)
+
+    with (
+        pytest.warns(UnexpectedValueWarning),
+        pytest.raises(SpondError, match="invited"),
+    ):
+        await event.invite(invite_all=True)
+
+    assert [r.method for r in api.requests] == ["get"]
+
+
+def test_warning_does_not_show_ids_or_emojis() -> None:
+    data = {
+        "id": "E1",
+        "responses": {"declineMessages": {"ABC123": {"message": 1}}},
+        "comments": [{"id": "C1", "reactions": {"❤️": {"ABC123": "odd"}}}],
+    }
+
+    with pytest.warns(UnexpectedValueWarning) as caught:
+        event = Event.from_api(data)
+
+    messages = " ".join(str(w.message) for w in caught)
+    assert "Event.responses.declineMessages.message" in messages
+    assert "Event.comments.reactions" in messages
+    assert "ABC123" not in messages
+    assert event.responses.decline_messages["ABC123"].message == ""

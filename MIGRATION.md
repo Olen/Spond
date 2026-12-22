@@ -73,6 +73,8 @@ The `get_...()` and `create_...()` methods return objects. The names follow a fe
 | | `event["responses"]["waitinglistIds"]` | `event.responses.waiting_list_uids` |
 | | `event["recipients"]["group"]["id"]` | `event.group_uid` |
 | | `event["matchInfo"]["opponentName"]` | `event.match_info.opponent_name` |
+| | `event["tasks"]["openTasks"]` | `event.tasks.open_tasks` |
+| | `event["updated"]` (a number) | `event.updated` (a `datetime`) |
 | Groups | `group["subGroups"]` | `group.subgroups` |
 | | `group["fieldDefs"]` | `group.field_defs` |
 | Members | `member["firstName"] + " " + member["lastName"]` | `member.full_name` |
@@ -81,6 +83,8 @@ The `get_...()` and `create_...()` methods return objects. The names follow a fe
 | | `member["profile"]["id"]` | `member.profile.uid` |
 | Posts | `post["timestamp"]` (text) | `post.timestamp` (a `datetime`) |
 | | `post["groupId"]`, `post["ownerId"]` | `post.group_uid`, `post.owner_uid` |
+| Polls | `post["poll"]["question"]`, `post["poll"]["dueBy"]` | `post.poll.question`, `post.poll.due` |
+| | `option["votes"]` | `option.vote_uids` |
 | Comments | `comment["fromProfileId"]` | `comment.from_profile_uid` |
 | Chats | `chat["message"]["text"]` | `chat.message.text` |
 | | `chat["message"]["msgNum"]`, `chat["message"]["user"]` | `chat.message.number`, `chat.message.user_uid` |
@@ -136,7 +140,7 @@ data = event.model_dump(mode="json", exclude_unset=True)
 text = event.model_dump_json(exclude_unset=True)
 ```
 
-A few less used values are still dictionaries with Spond's own names, for example `event.recipients`, `event.tasks` and `post.poll`.
+Dictionaries are only used where you look something up, such as `member.custom_fields[field_uid]`.
 
 ## 4. Call methods on the objects
 
@@ -168,6 +172,7 @@ await person.send_message("Hi!")
 
 Take care with these:
 
+- **Existing tasks can't be changed.** Spond ignores it, also in version 1. Use `event.add_task()` to add new ones.
 - **The methods update the object, and return nothing.** In version 1, they returned Spond's reply. The `get_...()` methods still return something, and `add_comment()` returns the new comment.
 - **`None` clears a field.** In version 1, `update_event()` kept the current value if you used `None`. Leave the field out to keep it.
 - **`update()` uses the new names**, so `{"startTimestamp": "..."}` becomes `start_time=...`, with a `datetime`.

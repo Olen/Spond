@@ -24,7 +24,8 @@ async def main() -> None:
         # Prefer the time to meet, so calendar subscribers see when to show up.
         e.begin = event.meetup_time or event.start_time
         e.end = event.end_time
-        e.sequence = event.updated
+        if event.updated is not None:
+            e.sequence = int(event.updated.timestamp())
         e.description = event.description
         if event.cancelled:
             e.status = "Cancelled"

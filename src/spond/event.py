@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Self
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from . import JSONDict, SpondError
-from ._model import SpondModel, Timestamp
+from ._model import MillisecondTimestamp, SpondModel, Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
+from .group import Subgroup
 from .lineup import Lineup
+from .media import Attachment
+from .person import RecipientMember
 
 if TYPE_CHECKING:
     from .spond import Spond
@@ -45,6 +48,17 @@ class Owner(SpondModel):
         return f"Owner(uid={self.uid!r})"
 
 
+class DeclineMessage(SpondModel):
+    """A reason for declining an event."""
+
+    message: str = ""
+    profile_uid: str | None = Field(default=None, alias="profileId")
+    """The `uid` of the account that wrote it, as in `Person.profile`."""
+
+    def __str__(self) -> str:
+        return f"DeclineMessage(profile_uid={self.profile_uid!r})"
+
+
 class Responses(SpondModel):
     """Who is invited to an event, by what they have answered.
 
@@ -56,8 +70,11 @@ class Responses(SpondModel):
     unanswered_uids: list[str] = Field(default_factory=list, alias="unansweredIds")
     waiting_list_uids: list[str] = Field(default_factory=list, alias="waitinglistIds")
     unconfirmed_uids: list[str] = Field(default_factory=list, alias="unconfirmedIds")
-    decline_messages: JSONDict = Field(default_factory=dict)
-    """Reasons for declining. The keys are the `uid`s of members."""
+    decline_messages: dict[str, DeclineMessage] = Field(default_factory=dict)
+    """Reasons for declining. Look up the `uid` of a member."""
+    registered_attendance: dict[str, str] = Field(default_factory=dict)
+    """`"ATTENDED"` or `"ABSENT"`, if the hosts have registered who came. Look up
+    the `uid` of a member."""
 
     def __str__(self) -> str:
         return (
@@ -80,6 +97,86 @@ class Responses(SpondModel):
         ]
 
 
+class TaskPerson(SpondModel):
+    """Someone who has been asked to do a task."""
+
+    uid: str = Field(alias="id")
+
+
+class Task(SpondModel):
+    """Something to do at an event."""
+
+    uid: str = Field(alias="id")
+    type: str = ""
+    """`"OPEN"` for tasks anyone can take, or `"ASSIGNED"`."""
+    name: str = ""
+    description: str = ""
+    adults_only: bool = False
+    limit: int | None = None
+    """How many can take the task. None if there is no limit."""
+    remaining: int | None = None
+    """How many are still needed."""
+    accepted: list[TaskPerson] = Field(default_factory=list)
+    declined: list[TaskPerson] = Field(default_factory=list)
+    unanswered: list[TaskPerson] = Field(default_factory=list)
+
+
+class Tasks(SpondModel):
+    """The tasks for an event."""
+
+    open_tasks: list[Task] = Field(default_factory=list)
+    """Tasks that anyone can take."""
+    assigned_tasks: list[Task] = Field(default_factory=list)
+    """Tasks given to someone."""
+
+
+class RecipientGroup(SpondModel):
+    """The group an event belongs to. Use `Spond.get_group()` for all the details."""
+
+    uid: str = Field(alias="id")
+    name: str = ""
+    activity: str | None = None
+    image_url: str | None = None
+    subgroups: list[Subgroup] = Field(default_factory=list, alias="subGroups")
+    members: list[RecipientMember] = Field(default_factory=list)
+    """Everyone in the group, also those who are not invited."""
+
+    def __str__(self) -> str:
+        return f"RecipientGroup(uid={self.uid!r}, name={self.name!r})"
+
+
+class RecipientPerson(SpondModel):
+    """A guardian, or someone from outside the group."""
+
+    uid: str = Field(alias="id")
+    profile_uid: str | None = Field(default=None, alias="profileId")
+    first_name: str = ""
+    last_name: str = ""
+    email: str | None = None
+    phone_number: str | None = None
+    image_url: str | None = None
+
+    def __str__(self) -> str:
+        return f"RecipientPerson(uid={self.uid!r})"
+
+
+class Recipients(SpondModel):
+    """The people an event can reach. `Event.responses` has those who are invited."""
+
+    group: RecipientGroup | None = None
+    guardians: list[RecipientPerson] = Field(default_factory=list)
+    profiles: list[RecipientPerson] = Field(default_factory=list)
+    """People from outside the group."""
+
+    def __str__(self) -> str:
+        return f"Recipients(group={self.group})"
+
+    def _connect(self, client: Spond) -> None:
+        if self.group is not None:
+            for member in self.group.members:
+                member._connect_to_group(client, self.group.uid)
+
+
 class Event(SaveableModel):
     """An event. Matches are a `Match`, which is also an `Event`.
 
@@ -98,8 +195,10 @@ class Event(SaveableModel):
     """
 
     _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset(
-        {"responses", "recipients", "comments"}
+        {"responses", "raw_recipients", "comments"}
     )
+
+    _recipients: Recipients | None = PrivateAttr(default=None)
 
     uid: str = Field(alias="id", frozen=True)
     heading: str = ""
@@ -122,9 +221,10 @@ class Event(SaveableModel):
 
     responses: Responses = Field(default_factory=Responses, frozen=True)
     """Change it with `invite()` and `change_response()`."""
-    recipients: JSONDict = Field(default_factory=dict, frozen=True)
-    """The group and its members, as a dictionary with Spond's own names. See
-    `responses` for who is invited."""
+    raw_recipients: JSONDict = Field(
+        default_factory=dict, alias="recipients", frozen=True
+    )
+    """What Spond sent about the recipients. Use `recipients` instead."""
     owners: list[Owner] = Field(default_factory=list)
     creator_uid: str | None = Field(default=None, alias="creatorId", frozen=True)
     behalf_of_uids: list[str] = Field(
@@ -142,8 +242,9 @@ class Event(SaveableModel):
 
     comments: list[Comment] = Field(default_factory=list, frozen=True)
     comments_disabled: bool = False
-    attachments: list[Any] = Field(default_factory=list)
-    tasks: JSONDict = Field(default_factory=dict)
+    attachments: list[Attachment] = Field(default_factory=list)
+    tasks: Tasks = Field(default_factory=Tasks, frozen=True)
+    """Add one with `add_task()`."""
 
     cancelled: bool = Field(default=False, frozen=True)
     """Cancel an event with `cancel()`."""
@@ -160,12 +261,23 @@ class Event(SaveableModel):
     series_ordinal: int | None = Field(default=None, frozen=True)
     modified_from_series: bool = Field(default=False, frozen=True)
     created_time: Timestamp | None = Field(default=None, frozen=True)
-    updated: int | None = Field(default=None, frozen=True)
+    updated: MillisecondTimestamp | None = Field(default=None, frozen=True)
 
     @property
     def group_uid(self) -> str | None:
         """The `uid` of the group the event belongs to."""
-        return self.recipients.get("group", {}).get("id")
+        group = self.raw_recipients.get("group")
+        return group["id"] if isinstance(group, dict) else None
+
+    @property
+    def recipients(self) -> Recipients:
+        """The group and its members. See `responses` for who is invited."""
+        # Created when needed, since every event has the whole group.
+        if self._recipients is None:
+            self._recipients = Recipients.from_api(self.raw_recipients)
+            if self._client is not None:
+                self._recipients._connect(self._client)
+        return self._recipients
 
     @property
     def url(self) -> str:
@@ -228,13 +340,12 @@ class Event(SaveableModel):
 
         client = self._connected_client
         current = await client.get_event(self.uid)
-        problems = current.responses._unexpected
-        if "responses" in current._unexpected and problems != {"decline_messages"}:
+        group = current.recipients.group
+        if group is None or not group.members or current._has_unclear_invitees():
             raise SpondError(
                 "Can't invite, since it is unclear who is already invited."
             )
-        group = current.recipients["group"]
-        group_member_uids = [member["id"] for member in group["members"]]
+        group_member_uids = [member.uid for member in group.members]
         new_uids = group_member_uids if member_uids is None else member_uids
 
         unknown_uids = [uid for uid in new_uids if uid not in group_member_uids]
@@ -243,11 +354,15 @@ class Event(SaveableModel):
 
         # The web client sends the full list of invitees, not only the new ones.
         wanted = {*current.responses.all_uids, *new_uids}
+        profiles = [
+            profile.model_dump(mode="json", exclude_unset=True)
+            for profile in current.recipients.profiles
+        ]
         data: JSONDict = {
-            "profiles": current.recipients.get("profiles", []),
+            "profiles": profiles,
             "group": {
-                "id": group["id"],
-                "subGroups": [{"id": sub["id"]} for sub in group.get("subGroups", [])],
+                "id": group.uid,
+                "subGroups": [{"id": subgroup.uid} for subgroup in group.subgroups],
             },
             "groupMembers": [uid for uid in group_member_uids if uid in wanted],
         }
@@ -288,6 +403,47 @@ class Event(SaveableModel):
         url = client._url("sponds", self.uid, "responses", member_uid)
         async with client._request("put", url, json=data) as r:
             self._set("responses", Responses.from_api(await r.json()))
+
+    async def add_task(
+        self,
+        name: str,
+        description: str = "",
+        limit: int | None = None,
+        adults_only: bool = False,
+    ) -> None:
+        """Add a task that anyone can take. It is also added to `tasks`.
+
+        Tasks can only be changed or removed in the Spond app.
+
+        Parameters
+        ----------
+        name : str
+            What to do, for example `"Bring a cake"`.
+        description : str, optional
+            More details.
+        limit : int, optional
+            How many can take the task. Defaults to no limit.
+        adults_only : bool, optional
+            Only adults can take the task. Defaults to False.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
+        """
+        task: JSONDict = {
+            "type": "OPEN",
+            "name": name,
+            "description": description,
+            "adultsOnly": adults_only,
+        }
+        if limit is not None:
+            task["limit"] = limit
+
+        # Tasks that are left out are not removed.
+        changes = {"tasks": {"openTasks": [task], "assignedTasks": []}}
+        reply = await self._send_changes(self._connected_client, changes)
+        self._set("tasks", type(self).from_api(reply).tasks)
 
     async def cancel(self, notify: bool = False, reason: str = "") -> None:
         """Cancel the event.
@@ -342,6 +498,19 @@ class Event(SaveableModel):
         url = client._url("sponds", self.uid, "export")
         async with client._request("get", url) as r:
             return await r.read()
+
+    def _has_unclear_invitees(self) -> bool:
+        """Return whether Spond sent an unexpected value where the invitees are."""
+        if "responses" in self._unexpected:
+            return self.responses._unexpected != {"decline_messages"}
+        if "profiles" in self.recipients._unexpected:
+            return True
+        group = self.recipients.group
+        return group is not None and "subgroups" in group._unexpected
+
+    def _take_over(self, other: Self, keep: set[str]) -> None:
+        super()._take_over(other, keep)
+        self._recipients = None
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
         url = client._url("sponds", self.uid)

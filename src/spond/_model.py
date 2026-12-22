@@ -82,8 +82,8 @@ class SpondModel(BaseModel):
         messages = set()
         for path, problem in problems.items():
             instance._mark_as_unexpected(path)
-            names = [part for part in path if isinstance(part, str)]
-            messages.add(f"{'.'.join([cls.__name__, *names])}: {problem}")
+            names = [part for part in path if _is_field_name(part)]
+            messages.add(f"{'.'.join([cls.__name__, *map(str, names)])}: {problem}")
         for message in sorted(messages):
             warnings.warn(
                 f"Spond sent an unexpected value, which is left empty. {message}",
@@ -101,7 +101,8 @@ class SpondModel(BaseModel):
             if isinstance(value, SpondModel):
                 value._mark_as_unexpected(path[index:])
                 return
-            value = value[part]
+            if index < len(path) - 1:
+                value = value[part]
 
     @classmethod
     def _python_name(cls, api_name: str) -> str:
@@ -128,6 +129,11 @@ class SpondModel(BaseModel):
             and self.__dict__ == other.__dict__
             and self.__pydantic_extra__ == other.__pydantic_extra__
         )
+
+
+def _is_field_name(part: int | str) -> bool:
+    """Return False for positions in lists, and for keys such as ids and emojis."""
+    return isinstance(part, str) and part.isascii() and part.isalpha()
 
 
 def _validate_date(
@@ -157,6 +163,20 @@ def _format_time(value: datetime) -> str:
 
 Timestamp = Annotated[AwareDatetime, PlainSerializer(_format_time, when_used="json")]
 """A time with a time zone."""
+
+
+def _to_milliseconds(value: datetime) -> int:
+    return round(value.timestamp() * 1000)
+
+
+MillisecondTimestamp = Annotated[
+    AwareDatetime, PlainSerializer(_to_milliseconds, when_used="json")
+]
+"""A time that Spond writes as the number of milliseconds since 1970."""
+
+Reactions = dict[str, dict[str, MillisecondTimestamp]]
+"""When people reacted. Look up an emoji to get the `uid`s of their accounts, with
+the times: `{"❤️": {"<uid>": datetime}}`."""
 
 
 def join_names(first_name: str, last_name: str) -> str:

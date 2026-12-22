@@ -16,6 +16,7 @@ All code written for version 1 has to be changed. [The migration guide](https://
 ### New
 
 - **`save()`:** change several fields on an event, post or member, and save them in one request. Only the changes are sent, so it doesn't undo changes made by others.
+- **`event.add_task()`:** add a task to an event.
 - **`event.cancel()`:** cancel an event, with or without telling the members.
 - **`post.delete()`:** delete a post.
 - **`get_posts(polls=True)`:** read polls.

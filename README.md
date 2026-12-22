@@ -184,7 +184,8 @@ Times must have a time zone, such as `datetime.now(UTC)` or `datetime(2027, 1, 2
 | `meetup_prior`, `meetup_time` | Minutes from meeting to start, and when to meet |
 | `responses` | Who is invited, and what they have answered |
 | `max_accepted`, `rsvp_date` | How many can come, and the deadline for answering |
-| `owners`, `comments`, `attachments`, `tasks` | |
+| `owners`, `comments`, `attachments`, `tasks` | Hosts, comments, files and tasks |
+| `recipients` | The group and all its members, also those who are not invited |
 | `group_uid`, `url` | The group it belongs to, and its address in the web client |
 | `cancelled`, `cancelled_reason` | |
 
@@ -252,6 +253,17 @@ await event.cancel(notify=True, reason="Too much snow")
 - Members with `respondent` set to `False` can't be invited. Spond doesn't say so, but they will be missing from `event.responses`.
 - `cancel()` tells nobody unless you use `notify=True`. A cancelled event still exists, but can't be changed.
 
+### Tasks
+
+```python
+for task in event.tasks.open_tasks:
+    print(task.name, "still needed:", task.remaining)
+
+await event.add_task("Bring a cake", limit=2)
+```
+
+`open_tasks` can be taken by anyone, and `assigned_tasks` are given to someone. Tasks can only be changed or removed in the Spond app.
+
 ### Attendance as Excel
 
 ```python
@@ -316,7 +328,16 @@ poll = await s.create_poll(
 )
 ```
 
-The question and answers of a poll are in `poll.poll`, which is a dictionary. Deleting can't be undone.
+Deleting can't be undone.
+
+The question and answers of a poll are in `poll`:
+
+```python
+for post in polls:
+    print(post.poll.question)
+    for option in post.poll.options:
+        print("  ", option.text, len(option.vote_uids))
+```
 
 ## Messages
 
@@ -373,7 +394,7 @@ await event.update(heading="New heading", description="Bring water")
 - **Comparing:** `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
 - **Looking up:** `{event.uid: event for event in events}` makes it quick to find an event.
 - **Dictionaries and JSON:** `event.model_dump(mode="json", exclude_unset=True)` returns a dictionary with the names Spond uses, and `event.model_dump_json(exclude_unset=True)` returns it as text. Without `exclude_unset`, they also have the fields that are empty.
-- **Dictionaries with Spond's own names** are used for a few less used values, for example `event.recipients`, `event.tasks` and `post.poll`.
+- **Dictionaries** are only used where you look something up: `member.custom_fields` by the `uid` of the field, `responses.decline_messages` and `responses.registered_attendance` by the `uid` of the member, and `reactions` by emoji.
 - **Fields that this library doesn't know** are kept, under the name Spond uses.
 - **Printing** an object only shows a few details, so that personal details don't end up in logs by accident.
 
