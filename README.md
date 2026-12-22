@@ -75,6 +75,17 @@ Change a member's response for an event (e.g. accept/decline)
 ### get_posts()
 Retrieve posts from group walls.
 
+### create_post(group_id, title, body, comments_disabled=False)
+Publish a post on a group wall. Members are notified as for any other post.
+
+### create_post_comment(post_id, text)
+Add a comment to a post.
+
+### create_event(group_id, heading, start, end=None, description="", member_ids=None, invite_all=False, comments_disabled=False)
+Create an event. `start` and `end` must be timezone-aware datetimes.
+Nobody is invited by default. Use `member_ids` to invite specific members, or `invite_all=True` to invite the whole group.
+Invitations are sent immediately.
+
 ### get_profile()
 Retrieve information connected to the user's account.
 

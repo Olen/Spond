@@ -346,7 +346,7 @@ class Spond(_SpondBase):
             "body": body,
             "media": [],
         }
-        return await self._post_json(url, data)
+        return await self._post_authenticated(url, data)
 
     @_SpondBase.require_authentication
     async def create_post_comment(self, post_id: str, text: str) -> JSONDict:
@@ -373,9 +373,9 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}posts/{post_id}/comments"
         data: JSONDict = {"text": text, "notifications": {"mentions": []}}
-        return await self._post_json(url, data)
+        return await self._post_authenticated(url, data)
 
-    async def _post_json(self, url: str, data: JSONDict) -> JSONDict:
+    async def _post_authenticated(self, url: str, data: JSONDict) -> JSONDict:
         """POST `data` as JSON to `url` and return the decoded response.
 
         Raises
@@ -669,10 +669,12 @@ class Spond(_SpondBase):
         end: datetime | None = None,
         description: str = "",
         member_ids: list[str] | None = None,
+        invite_all: bool = False,
         comments_disabled: bool = False,
     ) -> JSONDict:
-        """Create a new event in a group and invite its members.
+        """Create a new event in a group.
 
+        Nobody is invited unless `member_ids` or `invite_all` is given.
         Invitations are sent immediately, and the authenticated user is set as
         the event's organiser.
 
@@ -691,8 +693,10 @@ class Spond(_SpondBase):
         description : str, optional
             Event description.
         member_ids : list[str], optional
-            Member ids to invite (as in `group["members"][i]["id"]`). If
-            omitted, every member of the group is invited.
+            Member ids to invite (as in `group["members"][i]["id"]`). Cannot
+            be combined with `invite_all`.
+        invite_all : bool, optional
+            Invite every member of the group. Defaults to False.
         comments_disabled : bool, optional
             Prevent invitees from commenting on the event. Defaults to False.
 
@@ -705,21 +709,31 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when `start` or `end` is timezone-naive, or when the request
-            to the API fails.
+            Raised when `start` or `end` is timezone-naive, when both
+            `member_ids` and `invite_all` are given, or when the request to
+            the API fails.
         KeyError
-            Raised when `member_ids` is omitted and no group with `group_id`
-            is found.
+            Raised when `invite_all` is set and no group with `group_id` is
+            found.
         """
         for name, value in (("start", start), ("end", end)):
             if value is not None and value.utcoffset() is None:
                 raise ValueError(f"`{name}` must be a timezone-aware datetime.")
 
-        if member_ids is None:
+        if invite_all and member_ids is not None:
+            raise ValueError("Use either `member_ids` or `invite_all`, not both.")
+
+        if invite_all:
+            # Refresh the cache, so recently added members are invited too.
+            await self.get_groups()
             group = await self.get_group(group_id)
-            member_ids = [member["id"] for member in group["members"]]
-        if self.profile is None:
-            await self.get_profile()
+            invited_ids = [member["id"] for member in group["members"]]
+        elif member_ids is not None:
+            invited_ids = member_ids
+        else:
+            invited_ids = []
+
+        profile = self.profile or await self.get_profile()
 
         data: JSONDict = {
             "heading": heading,
@@ -732,7 +746,7 @@ class Spond(_SpondBase):
             "maxAccepted": 0,
             "rsvpDate": None,
             "location": None,
-            "owners": [{"id": self.profile["id"]}],
+            "owners": [{"id": profile["id"]}],
             "visibility": "INVITEES",
             "participantsHidden": False,
             "autoReminderType": "DISABLED",
@@ -741,14 +755,14 @@ class Spond(_SpondBase):
             "attachments": [],
             "tasks": {"openTasks": [], "assignedTasks": []},
             "recipients": {
-                "groupMembers": member_ids,
+                "groupMembers": invited_ids,
                 "group": {"id": group_id},
             },
         }
         if end is not None:
             data["endTimestamp"] = self._to_api_timestamp(end)
 
-        return await self._post_json(f"{self.api_url}sponds", data)
+        return await self._post_authenticated(f"{self.api_url}sponds", data)
 
     @staticmethod
     def _to_api_timestamp(value: datetime) -> str:

@@ -780,13 +780,12 @@ class TestCreateMethods:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_create_event__invites_all_members_by_default(
+    async def test_create_event__invites_nobody_by_default(
         self, mock_post, mock_token
     ) -> None:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         s.profile = {"id": "PROFILE1"}
-        s.groups = [{"id": "GID1", "members": [{"id": "M1"}, {"id": "M2"}]}]
         self._mock_post_response(mock_post, {"id": "EVENT1"})
 
         start = datetime(2026, 11, 16, 16, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -800,10 +799,46 @@ class TestCreateMethods:
         assert "endTimestamp" not in payload
         assert payload["owners"] == [{"id": "PROFILE1"}]
         assert payload["recipients"] == {
-            "groupMembers": ["M1", "M2"],
+            "groupMembers": [],
             "group": {"id": "GID1"},
         }
         assert result == {"id": "EVENT1"}
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    @patch("aiohttp.ClientSession.post")
+    async def test_create_event__invite_all_uses_fresh_member_list(
+        self, mock_post, mock_get, mock_token
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        s.profile = {"id": "PROFILE1"}
+        s.groups = [{"id": "GID1", "members": [{"id": "M1"}]}]
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=[{"id": "GID1", "members": [{"id": "M1"}, {"id": "M2"}]}]
+        )
+        self._mock_post_response(mock_post, {"id": "EVENT1"})
+
+        start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
+        await s.create_event("GID1", "Training", start, invite_all=True)
+
+        payload = mock_post.call_args.kwargs["json"]
+        assert payload["recipients"]["groupMembers"] == ["M1", "M2"]
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_create_event__member_ids_with_invite_all_raises(
+        self, mock_post, mock_token
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+
+        start = datetime(2026, 11, 16, 15, 0, tzinfo=UTC)
+        with pytest.raises(ValueError, match="not both"):
+            await s.create_event(
+                "GID1", "Training", start, member_ids=["M1"], invite_all=True
+            )
+        mock_post.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
