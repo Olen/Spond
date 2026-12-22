@@ -244,5 +244,5 @@ async def test_field_edited_during_a_save_can_still_not_be_saved(
     monkeypatch.setattr(Event, "_send_changes", staticmethod(edit_during_save))
     await event.update(heading="New")
 
-    with pytest.raises(SpondError, match="location"):
+    with pytest.raises(SpondError, match="'location' can't be saved"):
         await event.save()
