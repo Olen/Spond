@@ -140,7 +140,7 @@ data = event.model_dump(mode="json", exclude_unset=True)
 text = event.model_dump_json(exclude_unset=True)
 ```
 
-Dictionaries are only used where you look something up, such as `member.custom_fields[field_uid]`.
+Dictionaries are only used where you look something up, such as `member.custom_fields[field_uid]`. [The README](https://github.com/Olen/Spond/blob/v2/README.md#dictionaries) has examples of all of them.
 
 ## 4. Call methods on the objects
 
