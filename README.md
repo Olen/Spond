@@ -3,9 +3,18 @@
 
 Simple, unofficial library with some example scripts to access data from the [Spond](https://spond.com/) API.
 
+> [!WARNING]
+> **Version 2.0 is coming, and it will break existing code.** Groups, events and other results will be objects instead of dictionaries, so `event["heading"]` becomes `event.heading`.
+>
+> Pin `spond` to version 1 now, so that you don't get 2.0 before you are ready:
+>
+> - `requirements.txt`: `spond<2`
+> - `pyproject.toml`: `"spond<2"`
+> - Command line: `pip install "spond<2"`
+
 ## Install
 
-`pip install spond`
+`pip install "spond<2"`
 
 ### Requirements
 
