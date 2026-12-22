@@ -2214,23 +2214,42 @@ class TestLoginLockout:
 
 class TestLoginOutage:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("body", [None, {"message": "Internal error"}])
+    @pytest.mark.parametrize("body", [None, [], {"token": "SECRET"}])
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_client_can_be_used_after_an_outage(
-        self, mock_post: MagicMock, mock_get: MagicMock, body: JSONDict | None
+        self,
+        mock_post: MagicMock,
+        mock_get: MagicMock,
+        body: JSONDict | list[JSONDict] | None,
     ) -> None:
         outage = _json_cm(body)
         outage.response.ok = False
         outage.response.status = 502
-        outage.response.text = AsyncMock(return_value="Bad gateway")
+        outage.response.text = AsyncMock(return_value=json.dumps(body))
         mock_post.side_effect = [outage, _json_cm(LOGIN_SUCCESS)]
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
-        with pytest.raises(ValueError, match="502: Bad gateway"):
+        with pytest.raises(ValueError, match="502") as exc_info:
             await s.get_groups()
+        assert "SECRET" not in str(exc_info.value)
         assert await s.get_groups() == []
+        await s.clientsession.close()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_error_page_is_not_a_refused_login(
+        self, mock_post: MagicMock
+    ) -> None:
+        error_page = _json_cm(None)
+        error_page.response.ok = False
+        error_page.response.status = 403
+        mock_post.return_value = error_page
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+
+        with pytest.raises(ValueError, match="403"):
+            await s.login()
         await s.clientsession.close()
 
     @pytest.mark.asyncio

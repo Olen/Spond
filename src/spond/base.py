@@ -496,10 +496,14 @@ class _SpondBase(ABC):
     async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON and return the object body, or ``{}`` when there is none."""
         async with self.clientsession.post(url, json=payload) as response:
+            # The body is left out of the errors, as it may contain tokens.
+            outage = f"Login request failed with status {response.status}."
+            if not response.ok and response.status >= 500:
+                raise ValueError(outage)
             result = await _read_json_object(response)
-            # Spond reports a refused login as JSON. Anything else is an outage.
-            if not response.ok and (response.status >= 500 or not result):
-                await self._raise_if_failed(response)
+            # Spond explains a refused login in the body.
+            if not response.ok and not result:
+                raise ValueError(outage)
             return result
 
     @staticmethod
