@@ -641,6 +641,7 @@ class TestClubLogin:
 
         sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
         await sc.login()
+        await sc.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/club/v1/login",
