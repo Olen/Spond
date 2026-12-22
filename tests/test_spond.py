@@ -194,6 +194,71 @@ class TestEventMethods:
         # The cached events list should NOT be what we returned.
         assert result is not s.events
 
+    @staticmethod
+    async def _update_event_payload(
+        event: JSONDict, updates: JSONDict, mock_get: MagicMock, mock_post: MagicMock
+    ) -> JSONDict:
+        """Run `update_event()` on `event` and return the payload it sends."""
+        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=event
+        )
+        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value=event
+        )
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = MOCK_TOKEN
+        await s.update_event(event["id"], updates)
+        await s.clientsession.close()
+        return mock_post.call_args.kwargs["json"]
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    @patch("aiohttp.ClientSession.get")
+    async def test_update_event__ordinary_event_has_no_match_info(
+        self, mock_get: MagicMock, mock_post: MagicMock
+    ) -> None:
+        event = {"id": "ID1", "heading": "Training", "matchEvent": False}
+
+        payload = await self._update_event_payload(
+            event, {"description": "New"}, mock_get, mock_post
+        )
+
+        assert payload["matchEvent"] is False
+        assert payload["matchInfo"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("updates", "expected_opponent"),
+        [
+            ({"description": "New"}, "Them"),
+            (
+                {"matchInfo": {"teamName": "Us", "opponentName": "Others"}},
+                "Others",
+            ),
+        ],
+    )
+    @patch("aiohttp.ClientSession.post")
+    @patch("aiohttp.ClientSession.get")
+    async def test_update_event__match_info_is_kept_or_updated(
+        self,
+        mock_get: MagicMock,
+        mock_post: MagicMock,
+        updates: JSONDict,
+        expected_opponent: str,
+    ) -> None:
+        event = {
+            "id": "ID1",
+            "matchEvent": True,
+            "matchInfo": {"teamName": "Us", "opponentName": "Them"},
+        }
+
+        payload = await self._update_event_payload(event, updates, mock_get, mock_post)
+
+        assert payload["matchEvent"] is True
+        assert payload["matchInfo"]["opponentName"] == expected_opponent
+
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.put")
     async def test_change_response(self, mock_put, mock_payload, mock_token) -> None:
