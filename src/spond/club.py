@@ -122,6 +122,11 @@ class SpondClub(_SpondBase):
         list[JSONDict]
             All transactions accumulated so far (across recursive page
             fetches). Empty list if the club has no transactions.
+
+        Raises
+        ------
+        ValueError
+            Raised when the request to the API fails.
         """
         if self.transactions is None:
             self.transactions = []
@@ -130,18 +135,18 @@ class SpondClub(_SpondBase):
         params = None if skip is None else {"skip": skip}
         headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
 
-        async with self.clientsession.get(url, headers=headers, params=params) as r:
-            if r.status == 200:
-                t = await r.json()
-                if len(t) == 0:
-                    return self.transactions
+        async with self._request("get", url, headers=headers, params=params) as r:
+            t = await r.json()
 
-                self.transactions.extend(t)
-                if len(self.transactions) < max_items:
-                    return await self.get_transactions(
-                        club_id=club_id,
-                        skip=len(t) if skip is None else skip + len(t),
-                        max_items=max_items,
-                    )
+        if len(t) == 0:
+            return self.transactions
+
+        self.transactions.extend(t)
+        if len(self.transactions) < max_items:
+            return await self.get_transactions(
+                club_id=club_id,
+                skip=len(t) if skip is None else skip + len(t),
+                max_items=max_items,
+            )
 
         return self.transactions
