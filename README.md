@@ -50,10 +50,11 @@ for event in await s.get_events():
     print(event.start_time, event.heading, len(event.responses.accepted_uids))
 ```
 
-- The [API documentation](https://olen.github.io/Spond/) lists the attributes of each type.
+- The API documentation lists the attributes of each type. The [published version](https://olen.github.io/Spond/) is for version 1 until 2.0 is released, so run `uv run pdoc --docformat numpy spond` in a copy of this repository to see it.
 - Times are timezone-aware `datetime` objects.
 - `event_a == event_b` compares the contents. Use `event_a.uid == event_b.uid` to see whether they are the same event.
-- `event.model_dump(mode="json")` returns a dictionary with the names Spond uses.
+- `event.model_dump(mode="json", exclude_unset=True)` returns a dictionary with the names Spond uses. Without `exclude_unset`, it also has the fields that are empty.
+- A few less used values are dictionaries with Spond's own names, for example `event.recipients` and `post.poll`.
 
 ### SMS two-factor authentication
 
@@ -72,7 +73,8 @@ async def main():
             print(f"Code sent to {challenge.phone_number}")
             await s.login_2fa(input("SMS code: "))
             groups = await s.get_groups()
-        print(groups)
+        for group in groups:
+            print(group.name)
 
 asyncio.run(main())
 ```
@@ -129,6 +131,7 @@ await event.update(description="Bring water", rsvp_date=None)
 - `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
 - Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
 - `None` or an empty value clears a field.
+- `save()` compares with what the object had when it was fetched. If that is a while ago, call `refresh()` on an event first.
 - If Spond refuses, you get a `SpondAPIError`. Your changes are still on the object, so you can correct them and call `save()` again.
 - Sometimes Spond answers that all is well, but ignores a change. This raises `ChangesNotSavedError`, with the names in `fields`.
 - `refresh()` fetches the event again, and drops changes you have not saved.
@@ -141,7 +144,16 @@ await event.update(description="Bring water", rsvp_date=None)
 - `change_response(member_uid, accepted, decline_message="")`: accept or decline for a member.
 - `cancel(notify=False, reason="")`: cancel the event. Nobody is told unless you use `notify=True`.
 - `get_attendance_xlsx()`: Spond's Excel report of the attendance.
-- `get_lineups()`: the line-ups, if the event is a `Match`. Only the event's hosts and the group's administrators can see them.
+- `get_lineups()`: only for matches. Only the event's hosts and the group's administrators can see the line-ups.
+
+Matches are a `Match`, which is also an `Event`:
+
+```python
+from spond.event import Match
+
+if isinstance(event, Match):
+    print(event.match_info.opponent_name, await event.get_lineups())
+```
 
 ### Posts and polls
 
@@ -155,7 +167,7 @@ await event.update(description="Bring water", rsvp_date=None)
 - `group.get_members_xlsx()`: Spond's Excel file with all the members.
 
 ```python
-kari = await s.get_person("Kari Nordmann")
+kari = await s.get_person("Kari Nordmann")  # A member. Guardians can't be changed.
 await kari.update(phone_number="+4791234567")
 await kari.send_message("I have updated your phone number")
 ```
@@ -166,23 +178,29 @@ await kari.send_message("I have updated your phone number")
 
 Get details of all your group memberships and all members of those groups.
 
-### get_events([group_uid, subgroup_uid, include_scheduled, max_end, min_end, max_start, min_start, max_events])
+### get_group(uid)
+Get one group.
+
+### get_event(uid)
+Get one event.
+
+### get_events([group_uid, subgroup_uid, include_scheduled, include_hidden, max_end, min_end, max_start, min_start, max_events])
 
 Get details of events, limited to 100 by default.
 Optional parameters allow filtering by start and end times (timezone-aware `datetime`s), group and subgroup; more events to be returned; inclusion of 'scheduled' events.
 
-### get_person()
-Get a member's details.
+### get_person(user)
+Find a member or guardian by name, email or `uid`.
 
 ### get_messages(max_chats=100)
 Get chats, limited to 100 by default.
-Optional parameter allows more events to be returned.
+Optional parameter allows more chats to be returned.
 
 ### get_formations()
 Get Spond's catalogue of formation templates, used to resolve the `formation_uid` of a line-up to a name such as `4-4-2`.
 
-### get_posts([group_uid, max_posts, include_comments, max_timestamp, prev_uid])
-Retrieve posts from group walls, newest first.
+### get_posts([group_uid, max_posts, include_comments, max_timestamp, prev_uid, polls])
+Retrieve posts from group walls, newest first. Use `polls=True` to get polls instead.
 Use `max_timestamp` to get posts from a given time and earlier. To get the next page, use the `timestamp` of the last post you have, and its `uid` as `prev_uid`.
 
 ### create_post(group_uid, title, body, comments_disabled=False)
@@ -200,9 +218,12 @@ Invitations are sent immediately.
 ### get_profile()
 Retrieve information connected to the user's account.
 
+### SpondClub.get_transactions(club_uid, skip=None, max_items=100)
+Get payments from Spond Club. This has its own client, `spond.club.SpondClub`. See `examples/transactions.py`.
+
 ## Example scripts
 
-The following scripts are included in `examples/`.  Some of the scripts might require additional packages to be installed (csv, ical etc).
+The following scripts are included in `examples/`.  Some of the scripts might require additional packages to be installed (such as `ics` for `ical.py`).
 
 Rename the file `config.py.sample` to `config.py` and add your username and password to the file before running the samples.
 
@@ -216,7 +237,7 @@ Generates a json-file for each group you are a member of.
 Prints a text pitch diagram of the line-up for each match event that has one, using the players' normalised coordinates.
 
 ### attendance.py &lt;-f from_date&gt; &lt;-t to_date&gt; [-a]
-Generates a csv-file for each event between `from_date` and `to_date` with attendance status of all organizers.  The optional parameter `-a` also includes all members that has been invited.
+Generates a csv-file for each event from `from_date` up to, but not including, `to_date`, with attendance status of all organizers.  The optional parameter `-a` also includes all members that has been invited.
 
 ### transactions.py
 Generates a csv-file for transactions / payments appeared in [Spond Club](https://www.spond.com/spond-club-overview/) > Finance > Payments.
@@ -231,7 +252,7 @@ Demonstrates most `get...()` methods.
 Starts an SMS challenge, then verifies the code on a new client (the two-process flow). Accounts without SMS two-factor authentication log in on the first step.
 
 ## AsyncIO
-[Asyncio](https://docs.python.org/3/library/asyncio.html) might seem intimidating in the beginning, but for basic stuff, it is quite easy to follow the examples above, and just remeber to prefix functions that use the API with `async def ...` and to `await` all API-calls and all calls to said functions.
+If [asyncio](https://docs.python.org/3/library/asyncio.html) is new to you, follow the examples above. Write `async def` for functions that use the library, and `await` when you call them.
 
 [This article](https://realpython.com/async-io-python/) will give a nice introduction to both why, when and how to use asyncio in projects.
 

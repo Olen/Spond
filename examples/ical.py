@@ -29,7 +29,8 @@ async def main() -> None:
         if event.cancelled:
             e.status = "Cancelled"
         if event.location is not None:
-            e.location = f"{event.location.feature}, {event.location.address}"
+            parts = [event.location.feature, event.location.address]
+            e.location = ", ".join(part for part in parts if part)
         c.events.add(e)
 
     EXPORT_DIRPATH.mkdir(exist_ok=True)
@@ -38,6 +39,4 @@ async def main() -> None:
         out_file.writelines(c)
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
 asyncio.run(main())

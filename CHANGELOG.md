@@ -17,8 +17,12 @@
   | `member["subGroups"]`, `member["roles"]` | `member.subgroup_uids`, `member.role_uids` |
   | `member["fields"]` | `member.custom_fields` |
   | `event.get("description")` | `event.description` |
+  | `"location" in event` | `event.location is not None` |
+  | `event["recipients"]["group"]["id"]` | `event.group_uid` |
 
-  Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json")` on any of the objects returns a dictionary with the old names.
+  Attributes always exist. If Spond has no value, they are `None` or empty. `model_dump(mode="json", exclude_unset=True)` on any of the objects returns a dictionary with the old names.
+
+  A few less used values are still dictionaries with Spond's own names, for example `event.recipients`, `event.tasks` and `post.poll`.
 - **Methods that change something are now on the object itself:**
 
   | Version 1 | Version 2 |
@@ -31,10 +35,13 @@
   | `s.create_post_comment(post_id, text)` | `post.add_comment(text)` |
   | `s.update_member(group_id, member)` | `member.save()` |
   | `s.get_members_xlsx(group_id)` | `group.get_members_xlsx()` |
-  | `s.send_message(text, user, group_uid)` | `member.send_message(text)` |
+  | `s.send_message(text, user, group_uid)` | `person.send_message(text)`, with `person = await s.get_person(user)` |
   | `s.send_message(text, chat_id=chat_id)` | `chat.send(text)` |
 
-  Get the object first, for example with `event = await s.get_event(uid)`.
+  - Get the object first, for example with `event = await s.get_event(uid)`.
+  - The methods update the object, and return nothing. The exceptions are the `get_...()` methods, and `add_comment()`, which returns the new comment.
+  - Only a `Match` has `get_lineups()`. Check with `isinstance(event, Match)`.
+  - `send_message()` uses the group the person was found in. `get_person()` uses the first group with that person. To choose the group, find the member in `(await s.get_group(group_uid)).members`.
 - **Arguments have new names**, to match the attributes: `group_uid`, `subgroup_uid`, `member_uids`, `prev_uid` and `club_uid` instead of `group_id`, `subgroup_id`, `member_ids`, `prev_id` and `club_id`. `create_event()` has `start_time` and `end_time` instead of `start` and `end`.
 - **`get_events()` uses the time of day in its filters.** In version 1, only the date was used. The times must be timezone-aware, for example `datetime.now(UTC)`.
 - **`None` clears a field in `update()`.** In version 1, `None` kept the current value. Leave the field out to keep it.
@@ -44,6 +51,7 @@
 - **`save()`:** change several fields on an event, post or member, and save them in one request. Only the changes are sent, so it doesn't undo changes made by others.
 - **`event.cancel()`:** cancel an event, with or without telling the members.
 - **`post.delete()`:** delete a post.
+- **`get_posts(polls=True)`:** read polls.
 - **`async with`:** `async with Spond(...) as s:` closes the session for you. It also works with `SpondClub`.
 - **Error types:** `SpondAPIError` for failed requests, with `status` and `body`, and `EventNotFoundError`, `GroupNotFoundError` and `PersonNotFoundError` for lookups. These and `AuthenticationError` are all a `SpondError`. Code that catches `ValueError` or `KeyError` still works.
 

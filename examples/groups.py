@@ -26,6 +26,4 @@ async def main() -> None:
             out_file.write(data)
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
 asyncio.run(main())

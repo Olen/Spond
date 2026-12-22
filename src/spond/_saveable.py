@@ -19,6 +19,24 @@ class ConnectedModel(SpondModel):
 
     _client: Spond | None = PrivateAttr(default=None)
 
+    def _connect(self, client: Spond) -> Self:
+        """Attach the client, and return the same object."""
+        self._client = client
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """Return a copy that uses the same client."""
+        memo = memo if memo is not None else {}
+        memo[id(self._client)] = self._client
+        return super().__deepcopy__(memo)
+
+    def __getstate__(self) -> dict[Any, Any]:
+        """Leave out the client when pickling, since it has the password."""
+        state = super().__getstate__()
+        private = state["__pydantic_private__"]
+        state["__pydantic_private__"] = {**private, "_client": None}
+        return state
+
     @property
     def _connected_client(self) -> Spond:
         if self._client is None:
@@ -36,15 +54,15 @@ class SaveableModel(ConnectedModel):
     """
 
     _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset()
-    """Fields that `save()` neither sends nor takes over from Spond's reply."""
+    """Fields that keep their contents if Spond's reply to `save()` lacks them."""
 
     _saved: JSONDict = PrivateAttr(default_factory=dict)
+    """The contents Spond has, by the names Spond uses."""
 
     def _connect(self, client: Spond) -> Self:
         """Attach the client, and remember the current contents as saved."""
-        self._client = client
         self._saved = self._contents()
-        return self
+        return super()._connect(client)
 
     async def save(self) -> None:
         """Save the changes you have made to this object.
@@ -62,15 +80,30 @@ class SaveableModel(ConnectedModel):
             Spond accepted the request, but ignored some of the changes.
         """
         client = self._connected_client
-        contents = self._contents()
-        changed = [
-            name for name, value in contents.items() if value != self._saved.get(name)
-        ]
-        if not changed:
+        changes = self._changes()
+        if not changes:
             return
 
-        reply = await self._send_changes(client, self._to_api(changed))
-        ignored = self._replace_contents(reply, changed)
+        saved_before = self._saved
+        sent = self.model_dump(mode="json")
+        reply = await self._send_changes(client, changes)
+        refreshed = type(self).from_api(reply)
+        saved = refreshed._contents()
+
+        ignored = [
+            self._python_name(name)
+            for name, value in changes.items()
+            if _is_ignored(value, saved_before.get(name), saved.get(name))
+        ]
+        changed_during_save = [
+            self._python_name(name)
+            for name, value in self.model_dump(mode="json").items()
+            if value != sent.get(name)
+        ]
+        missing = self._KEPT_ON_SAVE - refreshed.model_fields_set
+
+        self._take_over(refreshed, keep={*ignored, *changed_during_save, *missing})
+        self._saved = saved
         if ignored:
             raise ChangesNotSavedError(ignored)
 
@@ -87,8 +120,12 @@ class SaveableModel(ConnectedModel):
         unknown = sorted(set(fields) - set(type(self).model_fields))
         if unknown:
             raise ValueError(f"{type(self).__name__} has no fields called {unknown}")
+        # Tried on a copy first, so that an invalid value leaves this object as it was.
+        checked = self.model_copy()
         for name, value in fields.items():
-            setattr(self, name, value)
+            setattr(checked, name, value)
+        for name in fields:
+            setattr(self, name, getattr(checked, name))
         await self.save()
 
     @abstractmethod
@@ -96,42 +133,67 @@ class SaveableModel(ConnectedModel):
         """Send the changes to Spond, and return the reply."""
 
     def _contents(self) -> JSONDict:
-        """Return the fields that `save()` looks at, by their Python names."""
-        return self.model_dump(
-            mode="json", by_alias=False, exclude=set(self._KEPT_ON_SAVE)
-        )
+        """Return the contents that can be changed, by the names Spond uses."""
+        fields = type(self).model_fields
+        read_only = {name for name, field in fields.items() if field.frozen}
+        return self.model_dump(mode="json", exclude=read_only)
 
-    def _to_api(self, names: list[str]) -> JSONDict:
-        """Return the given fields with the names and format Spond uses."""
-        everything = self.model_dump(mode="json")
-        only_set = self.model_dump(mode="json", exclude_unset=True)
-        result = {}
-        for name in names:
-            field = type(self).model_fields.get(name)
-            api_name = field.alias if field and field.alias else name
-            result[api_name] = only_set.get(api_name, everything[api_name])
-        return result
+    def _changes(self) -> JSONDict:
+        """Return the contents that differ from what Spond has."""
+        # Leaves out empty defaults inside fields, such as `location.country`.
+        without_defaults = self.model_dump(mode="json", exclude_unset=True)
+        changes = {}
+        for name, value in self._contents().items():
+            if value == self._saved.get(name):
+                continue
+            if name in without_defaults:
+                changes[name] = without_defaults[name]
+            else:
+                # A list or dictionary that was missing, and is changed in place.
+                changes[name] = value
+        return changes
 
-    def _replace_contents(self, reply: JSONDict, changed: list[str]) -> list[str]:
-        """Take over the contents of Spond's reply after a save.
+    @classmethod
+    def _python_name(cls, api_name: str) -> str:
+        """Return the name of the field that Spond calls `api_name`."""
+        for name, field in cls.model_fields.items():
+            if field.alias == api_name:
+                return name
+        return api_name
 
-        Returns the names of changes that Spond ignored. They keep their new
-        value on this object.
-        """
-        refreshed = type(self).model_validate(reply)
-        saved = refreshed._contents()
-        ignored = [n for n in changed if saved.get(n) == self._saved.get(n)]
-
-        kept = {*self._KEPT_ON_SAVE, *ignored}
+    def _take_over(self, other: Self, keep: set[str]) -> None:
+        """Replace the contents with those of `other`, except the fields in `keep`."""
         for name in type(self).model_fields:
-            if name not in kept:
-                self._set(name, getattr(refreshed, name))
-        extra = {n: v for n, v in (self.__pydantic_extra__ or {}).items() if n in kept}
-        self.__pydantic_extra__ = {**(refreshed.__pydantic_extra__ or {}), **extra}
-        self._saved = saved
-        return ignored
+            if name not in keep:
+                self.__dict__[name] = other.__dict__[name]
+
+        extra = dict(other.__pydantic_extra__ or {})
+        for name, value in (self.__pydantic_extra__ or {}).items():
+            if name in keep:
+                extra[name] = value
+        self.__pydantic_extra__ = extra
+
+        kept_as_set = self.model_fields_set & keep
+        self.__pydantic_fields_set__ = (other.model_fields_set - keep) | kept_as_set
 
     def _set(self, name: str, value: Any) -> None:  # noqa: ANN401
         """Set a field with a value from Spond, also if it is read-only."""
         self.__dict__[name] = value
         self.__pydantic_fields_set__.add(name)
+
+
+def _is_ignored(sent: Any, before: Any, after: Any) -> bool:  # noqa: ANN401
+    """Return whether Spond kept the old value, or a part of it."""
+    if after == before:
+        return True
+    if before is None:
+        before = {}
+    if not (
+        isinstance(sent, dict) and isinstance(before, dict) and isinstance(after, dict)
+    ):
+        return False
+    for name, value in sent.items():
+        is_changed = value != before.get(name)
+        if is_changed and _is_ignored(value, before.get(name), after.get(name)):
+            return True
+    return False

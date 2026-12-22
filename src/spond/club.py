@@ -8,12 +8,11 @@ class for this API and `spond.spond.Spond` for everything else.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import ClassVar
 
 from pydantic import Field
 
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 from .base import _SpondBase
 
 
@@ -21,7 +20,7 @@ class Transaction(SpondModel):
     """A payment in Spond Club."""
 
     uid: str = Field(alias="id")
-    paid_at: datetime | None = None
+    paid_at: Timestamp | None = None
     payment_name: str = ""
     paid_by_name: str = ""
 
@@ -115,7 +114,6 @@ class SpondClub(_SpondBase):
         """Not supported by the club API."""
         raise NotImplementedError(self._NOT_SUPPORTED)
 
-    @_SpondBase.require_authentication
     async def get_transactions(
         self, club_uid: str, skip: int | None = None, max_items: int = 100
     ) -> list[Transaction]:
@@ -153,16 +151,18 @@ class SpondClub(_SpondBase):
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}transactions"
-        headers = {**self.auth_headers, "X-Spond-Clubid": club_uid}
+        club_header = {"X-Spond-Clubid": club_uid}
         transactions: list[Transaction] = []
 
         while len(transactions) < max_items:
             params = None if skip is None else {"skip": skip}
-            async with self._request("get", url, headers=headers, params=params) as r:
+            async with self._request(
+                "get", url, extra_headers=club_header, params=params
+            ) as r:
                 page = await r.json()
             if not page:
                 break
-            transactions.extend(Transaction.model_validate(t) for t in page)
+            transactions.extend(Transaction.from_api(t) for t in page)
             skip = (skip or 0) + len(page)
 
         self.transactions = transactions

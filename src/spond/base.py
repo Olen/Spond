@@ -3,7 +3,7 @@
 `_SpondBase` is the abstract parent of both `spond.spond.Spond` (consumer API)
 and `spond.club.SpondClub` (Spond Club finance API). It owns the credentials,
 the underlying aiohttp `ClientSession`, the access token, and the lazy login
-flow used by the `require_authentication` decorator.
+in `_request()`.
 
 Password login is a single `POST auth2/login`. When the account uses SMS
 two-factor authentication the response is a challenge, not an access token;
@@ -16,13 +16,12 @@ Not intended to be instantiated directly — use a subclass.
 from __future__ import annotations
 
 import asyncio
-import functools
 import inspect
 import json
 from abc import ABC
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, ClassVar, Concatenate, Literal, ParamSpec, Self, TypeVar
+from typing import Any, ClassVar, Literal, Self
 from urllib.parse import quote
 
 import aiohttp
@@ -44,17 +43,13 @@ _SAFE_LOGIN_ERROR_FIELDS = ("error", "errorKey", "errorCode", "message")
 _LOCKOUT_ERROR_KEY = "outOfLoginAttempts"
 _LOCKOUT_ERROR_CODE = 1002
 
-P = ParamSpec("P")
-ResultT = TypeVar("ResultT")
-ClientT = TypeVar("ClientT", bound="_SpondBase")
-
 
 class _SpondBase(ABC):
     """Abstract base for Spond API clients.
 
     Subclasses provide the API base URL via the third constructor argument
-    and inherit lazy authentication, the `auth_headers` property, the
-    `require_authentication` decorator, and the login / SMS 2FA flow.
+    and inherit the `auth_headers` property, `_request()`, which logs in when
+    needed, and the login / SMS 2FA flow.
     """
 
     # Relative to `api_url`. Overridden where an API family logs in elsewhere.
@@ -118,8 +113,11 @@ class _SpondBase(ABC):
         """Stop a login that is still running, and close the session."""
         if self._login_task is not None:
             self._login_task.cancel()
-            await asyncio.wait([self._login_task])
-        await self.clientsession.close()
+        try:
+            if self._login_task is not None:
+                await asyncio.wait([self._login_task])
+        finally:
+            await self.clientsession.close()
 
     @property
     def auth_headers(self) -> dict[str, str]:
@@ -129,25 +127,6 @@ class _SpondBase(ABC):
             "content-type": "application/json",
             "Authorization": f"Bearer {self.token}",
         }
-
-    @staticmethod
-    def require_authentication(
-        func: Callable[Concatenate[ClientT, P], Awaitable[ResultT]],
-    ) -> Callable[Concatenate[ClientT, P], Coroutine[Any, Any, ResultT]]:
-        """Decorator that calls `self.login()` before invoking `func` if the
-        client is not yet authenticated.
-
-        The session stays open if the login fails, so the call can be tried
-        again.
-        """
-
-        @functools.wraps(func)
-        async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
-            if not self.token:
-                await self.login()
-            return await func(self, *args, **kwargs)
-
-        return wrapper
 
     def _url(self, *parts: str) -> str:
         """Return the address made of `parts`, for example `sponds/{uid}`.
@@ -167,11 +146,13 @@ class _SpondBase(ABC):
         url: str,
         *,
         headers: dict[str, str] | None = None,
+        extra_headers: dict[str, str] | None = None,
         **kwargs: Any,  # noqa: ANN401
     ) -> AsyncIterator[aiohttp.ClientResponse]:
-        """Send a request with `auth_headers`, unless other `headers` are given.
+        """Send a request, and log in first if needed.
 
-        Logs in first if needed.
+        The headers are `auth_headers` and any `extra_headers`. Use `headers` for
+        other servers, which must not get the access token.
 
         Raises
         ------
@@ -180,8 +161,10 @@ class _SpondBase(ABC):
         """
         if not self.token:
             await self.login()
+        if headers is None:
+            headers = {**self.auth_headers, **(extra_headers or {})}
         send = getattr(self.clientsession, method)
-        async with send(url, headers=headers or self.auth_headers, **kwargs) as r:
+        async with send(url, headers=headers, **kwargs) as r:
             await self._raise_if_failed(r)
             yield r
 
@@ -196,7 +179,7 @@ class _SpondBase(ABC):
         """Authenticate against the Spond API and store the access token.
 
         Posts ``{"email", "password"}`` to the login endpoint once. Called
-        automatically by the `require_authentication` decorator.
+        automatically by the first request.
 
         Accounts without SMS two-factor authentication receive an
         `accessToken` and this method returns. Accounts with it receive a

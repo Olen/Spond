@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from spond.chat import Chat
 from spond.club import Transaction
 from spond.comment import Comment
-from spond.event import Event, Match
+from spond.event import Event, Match, Responses
 from spond.group import Group
 from spond.lineup import Lineup
 from spond.person import Member
+from spond.post import Post
 
 if TYPE_CHECKING:
     from spond import JSONDict
@@ -60,6 +62,39 @@ def test_match() -> None:
     assert match.match_info.opponent_name == "Rivals"
     assert match.match_info.team_score == 3
     assert match.match_info.opponent_score is None
+
+
+def test_in__raises_instead_of_always_being_false() -> None:
+    with pytest.raises(TypeError, match="Use attributes"):
+        assert "location" in Event.model_validate(EVENT)
+
+
+def test_event__group_uid() -> None:
+    event = Event.model_validate({"id": "E1", "recipients": {"group": {"id": "GID1"}}})
+
+    assert event.group_uid == "GID1"
+    assert Event.model_validate({"id": "E1"}).group_uid is None
+
+
+def test_chat__with_message() -> None:
+    chat = Chat.model_validate(
+        {
+            "id": "CHAT1",
+            "participants": ["PROFILE1"],
+            "message": {
+                "chatId": "CHAT1",
+                "msgNum": 7,
+                "user": "PROFILE1",
+                "text": "Hi",
+            },
+        }
+    )
+
+    assert chat.participant_uids == ["PROFILE1"]
+    assert chat.message is not None
+    assert chat.message.number == 7
+    assert chat.message.user_uid == "PROFILE1"
+    assert chat.message.text == "Hi"
 
 
 def test_equal_when_the_contents_are_equal() -> None:
@@ -111,7 +146,7 @@ def test_group__nested_objects() -> None:
 
 @pytest.mark.parametrize("value", ["2012-03-99", "", None])
 def test_member__invalid_date_of_birth(value: str | None) -> None:
-    member = Member.model_validate({"id": "M1", "dateOfBirth": value})
+    member = Member.from_api({"id": "M1", "dateOfBirth": value})
 
     assert member.date_of_birth is None
 
@@ -172,3 +207,45 @@ def test_transaction() -> None:
 )
 def test_str__is_short(item: Group | Member | Match, expected: str) -> None:
     assert str(item) == expected
+
+
+def test_repr__does_not_show_personal_details() -> None:
+    member = Member.model_validate(
+        {"id": "M1", "firstName": "Kari", "email": "kari@example.invalid"}
+    )
+
+    assert repr([member]) == "[Member(uid='M1', name='Kari')]"
+
+
+def test_repr__does_not_show_decline_messages() -> None:
+    responses = Responses.model_validate(
+        {"declinedIds": ["M1"], "declineMessages": {"M1": {"message": "Sick"}}}
+    )
+
+    assert "declined=1" in repr(responses)
+    assert "Sick" not in repr(responses)
+
+
+def test_time__ignores_less_than_a_millisecond() -> None:
+    time = datetime(2027, 1, 20, 18, 0, 0, 500, tzinfo=UTC)
+    dumped = Event(id="E1", startTimestamp=time).model_dump(mode="json")
+
+    assert dumped["startTimestamp"] == "2027-01-20T18:00:00Z"
+
+
+def test_time__uses_the_same_format_as_spond() -> None:
+    dumped = Post.model_validate(
+        {"id": "POST1", "timestamp": "2026-12-01T10:00:00.270Z"}
+    ).model_dump(mode="json", exclude_unset=True)
+
+    assert dumped == {"id": "POST1", "timestamp": "2026-12-01T10:00:00.270Z"}
+
+
+@pytest.mark.parametrize("value", ["02.03.2016", "2016-02-30"])
+def test_member__setting_an_invalid_date_raises(value: str) -> None:
+    member = Member.from_api({"id": "M1", "dateOfBirth": "2016-03-02"})
+
+    with pytest.raises(ValueError, match="date_of_birth|dateOfBirth"):
+        member.date_of_birth = value  # type: ignore[assignment]
+
+    assert member.date_of_birth == date(2016, 3, 2)

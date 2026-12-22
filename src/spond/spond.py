@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Core Spond API client.
 
 This module contains the `Spond` class, the main entrypoint to the
@@ -17,6 +16,7 @@ from . import (
     GroupNotFoundError,
     JSONDict,
     PersonNotFoundError,
+    SpondAPIError,
 )
 from .base import _SpondBase
 from .chat import Chat
@@ -24,7 +24,7 @@ from .event import Event, event_from_api
 from .group import Group, group_from_api
 from .lineup import Formation
 from .person import Guardian, Member
-from .post import Post
+from .post import Post, post_from_api
 from .profile import Profile
 
 if TYPE_CHECKING:
@@ -36,9 +36,7 @@ if TYPE_CHECKING:
 class Spond(_SpondBase):
     """Async client for the Spond consumer API.
 
-    Authentication happens lazily on the first API call (via the
-    `require_authentication` decorator inherited from `spond.base._SpondBase`);
-    you do not need to call `login()` explicitly.
+    The first request logs in, so you do not need to call `login()`.
 
     Accounts with SMS two-factor authentication do not receive an access
     token from the password step. That call raises `TwoFactorRequired`
@@ -51,9 +49,8 @@ class Spond(_SpondBase):
     Several `get_*` methods cache their last response on the instance
     (`self.groups`, `self.events`, `self.posts`, `self.messages`,
     `self.profile`). This lets lookup helpers like `get_group(uid)` and
-    `get_person(user)` avoid re-fetching when called repeatedly. To force a
-    refresh, set the relevant attribute to `None` and call the `get_*` method
-    again, or call the underlying `get_*s()` method directly.
+    `get_person(user)` avoid re-fetching when called repeatedly. To fetch the
+    groups again, call `get_groups()`.
 
     Use the client in an `async with` block, which closes the underlying
     aiohttp session at the end. If the client has to live longer than a block,
@@ -91,10 +88,8 @@ class Spond(_SpondBase):
         """Construct a Spond client.
 
         The credentials are stored on the instance and used to obtain an access
-        token on the first authenticated call. An aiohttp `ClientSession` is
-        opened immediately; close it via `await s.clientsession.close()`
-        (where `s` is the constructed instance) when finished, to avoid
-        `Unclosed client session` warnings.
+        token on the first request. Use the client in an `async with` block,
+        which closes the session.
 
         Parameters
         ----------
@@ -123,7 +118,7 @@ class Spond(_SpondBase):
             two_factor_code=two_factor_code,
         )
         self._chat_url: str | None = None
-        self._auth: str | None = None
+        self._chat_auth: str | None = None
         self.groups: list[Group] | None = None
         self.events: list[Event] | None = None
         self.posts: list[Post] | None = None
@@ -131,22 +126,19 @@ class Spond(_SpondBase):
         self.profile: Profile | None = None
         self.formations: list[Formation] | None = None
 
-    async def _login_chat(self) -> None:
-        """Perform the secondary handshake with Spond's chat server.
+    async def _chat_headers(self) -> dict[str, str]:
+        """Return the headers for the chat server.
 
-        The chat API lives on a separate host and uses its own short-lived
-        token (`self._auth`) rather than the regular Bearer token used by the
-        core API. This method is called the first time the chat is used; the resulting
-        `self._chat_url` and `self._auth` are cached for the lifetime of the
-        client.
+        It is another server with its own token. The first call gets the address
+        and the token, which are kept for as long as the client is used.
         """
-        api_chat_url = f"{self.api_url}chat"
-        async with self._request("post", api_chat_url) as r:
-            result = await r.json()
-        self._chat_url = result["url"]
-        self._auth = result["auth"]
+        if self._chat_auth is None:
+            async with self._request("post", f"{self.api_url}chat") as r:
+                result = await r.json()
+            self._chat_url = result["url"]
+            self._chat_auth = result["auth"]
+        return {"auth": self._chat_auth}
 
-    @_SpondBase.require_authentication
     async def get_profile(self) -> Profile:
         """Retrieve the authenticated user's profile.
 
@@ -162,12 +154,11 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self._API_BASE_URL}profile"
+        url = f"{self.api_url}profile"
         async with self._request("get", url) as r:
-            self.profile = Profile.model_validate(await r.json())
+            self.profile = Profile.from_api(await r.json())
         return self.profile
 
-    @_SpondBase.require_authentication
     async def get_groups(self) -> list[Group]:
         """Retrieve every group the authenticated user is a member of.
 
@@ -190,12 +181,11 @@ class Spond(_SpondBase):
             self.groups = [group_from_api(group, self) for group in await r.json()]
         return self.groups
 
-    @_SpondBase.require_authentication
     async def get_group(self, uid: str) -> Group:
         """Look up a single group by its unique id.
 
         Searches the cached `self.groups` (populated by `get_groups()` on
-        first call). To force a refresh, set `self.groups = None` first.
+        first call). To fetch the groups again, call `get_groups()` first.
 
         Parameters
         ----------
@@ -218,7 +208,6 @@ class Spond(_SpondBase):
                 return group
         raise GroupNotFoundError(f"No group with id='{uid}'.")
 
-    @_SpondBase.require_authentication
     async def get_person(self, user: str) -> Member | Guardian:
         """Look up a member or guardian by any of several identifiers.
 
@@ -260,23 +249,7 @@ class Spond(_SpondBase):
 
     @staticmethod
     def _match_person(person: Member | Guardian, match_str: str) -> bool:
-        """Return True if `match_str` matches any of the person's identifiers.
-
-        Used internally by `get_person` to scan group members and guardians.
-        See `get_person` for the list of accepted identifier forms.
-
-        Parameters
-        ----------
-        person : Member or Guardian
-            A member of a group, or one of the member's guardians.
-        match_str : str
-            The identifier to test against.
-
-        Returns
-        -------
-        bool
-            True on first matching identifier; False otherwise.
-        """
+        """Return True if `match_str` is one of the identifiers in `get_person()`."""
         if not match_str:
             return False
         identifiers = [person.uid, person.email, person.full_name]
@@ -284,7 +257,6 @@ class Spond(_SpondBase):
             identifiers.append(person.profile.uid)
         return match_str in identifiers
 
-    @_SpondBase.require_authentication
     async def get_posts(
         self,
         group_uid: str | None = None,
@@ -292,9 +264,9 @@ class Spond(_SpondBase):
         include_comments: bool = True,
         max_timestamp: datetime | None = None,
         prev_uid: str | None = None,
+        polls: bool = False,
     ) -> list[Post]:
-        """
-        Retrieve posts from group walls.
+        """Retrieve posts from group walls.
 
         Posts are announcements/messages posted to group walls, as opposed to
         chat messages or events.
@@ -319,6 +291,9 @@ class Spond(_SpondBase):
             UID of the last post you already have, to leave it out of the
             result. Needs `max_timestamp`.
             Uses `prevId` API parameter.
+        polls : bool, optional
+            Get polls instead of ordinary posts. Spond can't return both at once.
+            Uses `type` API parameter.
 
         Returns
         -------
@@ -350,7 +325,7 @@ class Spond(_SpondBase):
 
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
-            "type": "PLAIN",
+            "type": "POLL" if polls else "PLAIN",
             "max": str(max_posts),
             "includeComments": str(include_comments).lower(),
         }
@@ -364,12 +339,9 @@ class Spond(_SpondBase):
             params["prevId"] = prev_uid
 
         async with self._request("get", url, params=params) as r:
-            self.posts = [
-                Post.model_validate(post)._connect(self) for post in await r.json()
-            ]
+            self.posts = [post_from_api(post, self) for post in await r.json()]
         return self.posts
 
-    @_SpondBase.require_authentication
     async def create_post(
         self,
         group_uid: str,
@@ -396,8 +368,7 @@ class Spond(_SpondBase):
         Returns
         -------
         Post
-            The created post as returned by the Spond API, including its new
-            `id`.
+            The created post.
 
         Raises
         ------
@@ -415,11 +386,8 @@ class Spond(_SpondBase):
             "body": body,
             "media": [],
         }
-        return Post.model_validate(await self._post_authenticated(url, data))._connect(
-            self
-        )
+        return post_from_api(await self._post_authenticated(url, data), self)
 
-    @_SpondBase.require_authentication
     async def create_poll(
         self,
         group_uid: str,
@@ -458,8 +426,7 @@ class Spond(_SpondBase):
         Returns
         -------
         Post
-            The created post as returned by the Spond API, including its new
-            `id`. The poll itself is in `poll`.
+            The created post. The poll itself is in `poll`.
 
         Raises
         ------
@@ -483,7 +450,7 @@ class Spond(_SpondBase):
             },
         }
         created = await self._post_authenticated(f"{self.api_url}posts", data)
-        return Post.model_validate(created)._connect(self)
+        return post_from_api(created, self)
 
     async def _post_authenticated(self, url: str, data: JSONDict) -> JSONDict:
         """POST `data` as JSON to `url` and return the decoded response.
@@ -497,21 +464,18 @@ class Spond(_SpondBase):
             return await r.json()
 
     async def _send_chat_message(self, data: JSONDict) -> None:
-        """Send a message to the chat server, and log in there first if needed."""
-        if self._auth is None:
-            await self._login_chat()
+        """Send a message to the chat server."""
+        headers = await self._chat_headers()
         url = f"{self._chat_url}/messages"
-        headers = {"auth": self._auth}
-        async with self._request("post", url, json=data, headers=headers):  # type: ignore[arg-type]
+        async with self._request("post", url, json=data, headers=headers):
             pass
 
-    @_SpondBase.require_authentication
     async def get_messages(self, max_chats: int = 100) -> list[Chat]:
         """Retrieve recent chats (one-to-one and group conversations).
 
         "Chats" here refers to the in-app direct/group messaging feature, not
         comments on events or posts. Uses Spond's separate chat-server host
-        and chat token (handled internally by `_login_chat`).
+        and chat token.
 
         The full response is cached on `self.messages`.
 
@@ -532,22 +496,15 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        if not self._auth:
-            await self._login_chat()
+        headers = await self._chat_headers()
         url = f"{self._chat_url}/chats/"
-        async with self._request(
-            "get",
-            url,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-            params={"max": str(max_chats)},
-        ) as r:
-            chats = [Chat.model_validate(chat) for chat in await r.json()]
-        for chat in chats:
-            chat._client = self
-        self.messages = chats
+        params = {"max": str(max_chats)}
+        async with self._request("get", url, headers=headers, params=params) as r:
+            self.messages = [
+                Chat.from_api(chat)._connect(self) for chat in await r.json()
+            ]
         return self.messages
 
-    @_SpondBase.require_authentication
     async def get_events(
         self,
         group_uid: str | None = None,
@@ -563,8 +520,8 @@ class Spond(_SpondBase):
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
-        and by visibility (scheduled, hidden). Times must be timezone-aware. The full response is cached on
-        `self.events`.
+        and by visibility (scheduled, hidden). Times must be timezone-aware. The
+        result is cached on `self.events`.
 
         Parameters
         ----------
@@ -585,20 +542,16 @@ class Spond(_SpondBase):
             'includeHidden' filter is only available inside a group.
         max_end : datetime, optional
             Only include events which end before or at this datetime.
-            Uses `maxEndTimestamp` API parameter; relates to `endTimestamp` event
-            attribute.
+            Uses `maxEndTimestamp` API parameter; relates to `Event.end_time`.
         min_end : datetime, optional
             Only include events which end after or at this datetime.
-            Uses `minEndTimestamp` API parameter; relates to `endTimestamp` event
-            attribute.
+            Uses `minEndTimestamp` API parameter; relates to `Event.end_time`.
         max_start : datetime, optional
             Only include events which start before or at this datetime.
-            Uses `maxStartTimestamp` API parameter; relates to `startTimestamp` event
-            attribute.
+            Uses `maxStartTimestamp` API parameter; relates to `Event.start_time`.
         min_start : datetime, optional
             Only include events which start after or at this datetime.
-            Uses `minStartTimestamp` API parameter; relates to `startTimestamp` event
-            attribute.
+            Uses `minStartTimestamp` API parameter; relates to `Event.start_time`.
         max_events : int, optional
             Set a limit on the number of events returned.
             For performance reasons, defaults to 100.
@@ -640,7 +593,6 @@ class Spond(_SpondBase):
             self.events = [event_from_api(event, self) for event in await r.json()]
         return self.events
 
-    @_SpondBase.require_authentication
     async def get_event(self, uid: str) -> Event:
         """Look up a single event by its unique id.
 
@@ -666,9 +618,23 @@ class Spond(_SpondBase):
         SpondAPIError
             If the API returns any other error.
         """
-        return event_from_api(await self._fetch_event_by_uid(uid), self)
+        if not uid:
+            # `sponds/` without an id is the address of the list.
+            raise EventNotFoundError(f"No event with id='{uid}'.")
+        url = self._url("sponds", uid)
+        params = {"includeComments": "true"}
+        if not self.token:
+            # Outside the `try`, since a failed login can also have status 404.
+            await self.login()
+        try:
+            async with self._request("get", url, params=params) as r:
+                data = await r.json()
+        except SpondAPIError as e:
+            if e.status == 404:
+                raise EventNotFoundError(f"No event with id='{uid}'.") from e
+            raise
+        return event_from_api(data, self)
 
-    @_SpondBase.require_authentication
     async def create_event(
         self,
         group_uid: str,
@@ -701,8 +667,8 @@ class Spond(_SpondBase):
         description : str, optional
             Event description.
         member_uids : list[str], optional
-            Member ids to invite (the `uid` of a `Member`). Cannot
-            be combined with `invite_all`.
+            The `uid`s of the members to invite. Cannot be combined with
+            `invite_all`.
         invite_all : bool, optional
             Invite every member of the group. Defaults to False.
         comments_disabled : bool, optional
@@ -711,8 +677,7 @@ class Spond(_SpondBase):
         Returns
         -------
         Event
-            The created event as returned by the Spond API, including its new
-            `id`.
+            The created event.
 
         Raises
         ------
@@ -773,6 +738,8 @@ class Spond(_SpondBase):
             data["endTimestamp"] = end_timestamp
 
         created = await self._post_authenticated(f"{self.api_url}sponds", data)
+        # The reply lacks the group.
+        created.setdefault("recipients", {"group": {"id": group_uid}})
         return event_from_api(created, self)
 
     @staticmethod
@@ -783,13 +750,12 @@ class Spond(_SpondBase):
         utc = value.astimezone(UTC)
         return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
-    @_SpondBase.require_authentication
     async def get_formations(self) -> list[Formation]:
         """Retrieve Spond's catalogue of formation templates.
 
-        A static reference list, identical for all groups, used to resolve the
-        `formation_uid` from `Match.get_lineups()` to a readable formation name. The
-        full response is cached on `self.formations`.
+        The list is the same for all groups. Use it to find the name of the
+        `formation_uid` from `Match.get_lineups()`. The result is cached on
+        `self.formations`.
 
         Returns
         -------
@@ -803,24 +769,5 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}lineups/formations"
         async with self._request("get", url) as r:
-            self.formations = [Formation.model_validate(f) for f in await r.json()]
+            self.formations = [Formation.from_api(f) for f in await r.json()]
         return self.formations
-
-    async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
-        """Fetch a single event from the singular endpoint.
-
-        `includeComments=true` makes the response shape match a list-endpoint
-        element (the singular endpoint otherwise omits the `comments` field).
-        """
-        if not uid:
-            # `sponds/` with no uid is the list endpoint.
-            raise EventNotFoundError(f"No event with id='{uid}'.")
-        url = self._url("sponds", uid)
-        params = {"includeComments": "true"}
-        async with self.clientsession.get(
-            url, headers=self.auth_headers, params=params
-        ) as r:
-            if r.status == 404:
-                raise EventNotFoundError(f"No event with id='{uid}'.")
-            await self._raise_if_failed(r)
-            return await r.json()

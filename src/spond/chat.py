@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from pydantic import Field
 
 from . import JSONDict
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 from ._saveable import ConnectedModel
 
 
@@ -22,11 +21,14 @@ class Message(SpondModel):
     user_uid: str | None = Field(default=None, alias="user")
     """The `uid` of the sender's account, as in `Person.profile`. None for
     messages from Spond itself."""
-    timestamp: datetime | None = None
+    timestamp: Timestamp | None = None
     text: str = ""
     """Empty for messages that are not text."""
     images: list[Any] = Field(default_factory=list)
     reactions: JSONDict = Field(default_factory=dict)
+
+    def __str__(self) -> str:
+        return f"Message(chat_uid={self.chat_uid!r}, number={self.number!r})"
 
 
 class Chat(ConnectedModel):
@@ -37,9 +39,9 @@ class Chat(ConnectedModel):
     """Empty for some chats, for example with one person."""
     type: str = ""
     group_uid: str | None = Field(default=None, alias="groupId")
-    participants: list[str] = Field(default_factory=list)
+    participant_uids: list[str] = Field(default_factory=list, alias="participants")
     """The `uid`s of the participants' accounts, as in `Person.profile`."""
-    newest_timestamp: datetime | None = None
+    newest_timestamp: Timestamp | None = None
     unread: bool = False
     muted: bool = False
     message: Message | None = None

@@ -3,7 +3,7 @@
 Intended as a simple end-to-end test for assurance when making changes, where there are
 gaps in test suite coverage.
 
-Doesn't yet use `get_person(user)` or any `send_`, `update_` methods.
+Doesn't use `get_person()`, or any method that changes something.
 """
 
 import asyncio
@@ -108,6 +108,4 @@ def _abbreviate(text: str, length: int) -> str:
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     asyncio.run(main())

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from pydantic import AwareDatetime, Field
+from pydantic import Field
 
 from . import JSONDict
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 from ._saveable import SaveableModel
 from .comment import Comment
 from .lineup import Lineup
@@ -42,6 +41,9 @@ class Owner(SpondModel):
     email: str | None = None
     phone_number: str | None = None
 
+    def __str__(self) -> str:
+        return f"Owner(uid={self.uid!r})"
+
 
 class Responses(SpondModel):
     """Who is invited to an event, by what they have answered.
@@ -56,6 +58,15 @@ class Responses(SpondModel):
     unconfirmed_uids: list[str] = Field(default_factory=list, alias="unconfirmedIds")
     decline_messages: JSONDict = Field(default_factory=dict)
     """Reasons for declining. The keys are the `uid`s of members."""
+
+    def __str__(self) -> str:
+        return (
+            f"Responses(accepted={len(self.accepted_uids)}, "
+            f"declined={len(self.declined_uids)}, "
+            f"unanswered={len(self.unanswered_uids)}, "
+            f"waiting_list={len(self.waiting_list_uids)}, "
+            f"unconfirmed={len(self.unconfirmed_uids)})"
+        )
 
     @property
     def all_uids(self) -> list[str]:
@@ -97,13 +108,13 @@ class Event(SaveableModel):
     description: str = ""
     type: str = Field(default="", frozen=True)
     """For example `"EVENT"`, `"RECURRING"` or `"AVAILABILITY"`."""
-    start_time: AwareDatetime | None = Field(default=None, alias="startTimestamp")
-    end_time: AwareDatetime | None = Field(default=None, alias="endTimestamp")
+    start_time: Timestamp | None = Field(default=None, alias="startTimestamp")
+    end_time: Timestamp | None = Field(default=None, alias="endTimestamp")
     open_ended: bool = False
     """The event has no end time. Spond may still set `end_time`."""
     meetup_prior: int = 0
     """Minutes from meeting to start. 0 if there is no separate time to meet."""
-    meetup_time: datetime | None = Field(
+    meetup_time: Timestamp | None = Field(
         default=None, alias="meetupTimestamp", frozen=True
     )
     """When to meet. Change it with `meetup_prior`."""
@@ -112,7 +123,8 @@ class Event(SaveableModel):
     responses: Responses = Field(default_factory=Responses, frozen=True)
     """Change it with `invite()` and `change_response()`."""
     recipients: JSONDict = Field(default_factory=dict, frozen=True)
-    """The group the event belongs to. See `responses` for who is invited."""
+    """The group and its members, as a dictionary with Spond's own names. See
+    `responses` for who is invited."""
     owners: list[Owner] = Field(default_factory=list)
     creator_uid: str | None = Field(default=None, alias="creatorId", frozen=True)
     behalf_of_uids: list[str] = Field(
@@ -121,9 +133,9 @@ class Event(SaveableModel):
     """Members that the logged in user can answer for."""
     max_accepted: int = 0
     """How many can accept before the rest go on the waiting list. 0 is no limit."""
-    rsvp_date: AwareDatetime | None = None
+    rsvp_date: Timestamp | None = None
     """Deadline for answering."""
-    invite_time: datetime | None = Field(default=None, frozen=True)
+    invite_time: Timestamp | None = Field(default=None, frozen=True)
     """When the invitations are sent, if that is later."""
     auto_accept: bool = False
     auto_reminder_type: str = "DISABLED"
@@ -147,8 +159,13 @@ class Event(SaveableModel):
     series_uid: str | None = Field(default=None, alias="seriesId", frozen=True)
     series_ordinal: int | None = Field(default=None, frozen=True)
     modified_from_series: bool = Field(default=False, frozen=True)
-    created_time: datetime | None = Field(default=None, frozen=True)
+    created_time: Timestamp | None = Field(default=None, frozen=True)
     updated: int | None = Field(default=None, frozen=True)
+
+    @property
+    def group_uid(self) -> str | None:
+        """The `uid` of the group the event belongs to."""
+        return self.recipients.get("group", {}).get("id")
 
     @property
     def url(self) -> str:
@@ -162,12 +179,17 @@ class Event(SaveableModel):
         )
 
     async def refresh(self) -> None:
-        """Fetch the event again. Changes that are not saved are lost."""
-        client = self._connected_client
-        current = await client.get_event(self.uid)
-        for name in type(self).model_fields:
-            self._set(name, getattr(current, name))
-        self.__pydantic_extra__ = current.__pydantic_extra__
+        """Fetch the event again. Changes that are not saved are lost.
+
+        Raises
+        ------
+        EventNotFoundError
+            The event no longer exists.
+        SpondAPIError
+            The request failed.
+        """
+        current = await self._connected_client.get_event(self.uid)
+        self._take_over(current, keep=set())
         self._saved = current._saved
 
     async def invite(
@@ -197,7 +219,9 @@ class Event(SaveableModel):
         SpondAPIError
             The request failed.
         """
-        if invite_all == (member_uids is not None):
+        if invite_all and member_uids is not None:
+            raise ValueError("Use either `member_uids` or `invite_all`, not both.")
+        if not invite_all and member_uids is None:
             raise ValueError("Use either `member_uids` or `invite_all`.")
 
         client = self._connected_client
@@ -222,7 +246,7 @@ class Event(SaveableModel):
         }
         url = client._url("sponds", self.uid, "recipients")
         async with client._request("post", url, json=data) as r:
-            updated = type(self).model_validate(await r.json())
+            updated = type(self).from_api(await r.json())
         self._set("responses", updated.responses)
 
     async def change_response(
@@ -256,7 +280,7 @@ class Event(SaveableModel):
         client = self._connected_client
         url = client._url("sponds", self.uid, "responses", member_uid)
         async with client._request("put", url, json=data) as r:
-            self._set("responses", Responses.model_validate(await r.json()))
+            self._set("responses", Responses.from_api(await r.json()))
 
     async def cancel(self, notify: bool = False, reason: str = "") -> None:
         """Cancel the event.
@@ -291,11 +315,6 @@ class Event(SaveableModel):
             pass
         self._set("cancelled", True)
         self._set("cancelled_reason", reason or None)
-        self._saved = {
-            **self._saved,
-            "cancelled": True,
-            "cancelled_reason": reason or None,
-        }
 
     async def get_attendance_xlsx(self) -> bytes:
         """Return Spond's own Excel report of the attendance.
@@ -306,6 +325,11 @@ class Event(SaveableModel):
         ```python
         Path("attendance.xlsx").write_bytes(await event.get_attendance_xlsx())
         ```
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("sponds", self.uid, "export")
@@ -347,14 +371,19 @@ class Match(Event):
 
         A match can have several. They are made in the Spond app, and only the
         event's hosts and the group's administrators can see them.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("sponds", self.uid, "lineups")
         async with client._request("get", url) as r:
-            return [Lineup.model_validate(lineup) for lineup in await r.json()]
+            return [Lineup.from_api(lineup) for lineup in await r.json()]
 
 
 def event_from_api(data: JSONDict, client: Spond) -> Event:
     """Return a `Match` if the event is one, or else an `Event`."""
     event_class = Match if data.get("matchEvent") else Event
-    return event_class.model_validate(data)._connect(client)
+    return event_class.from_api(data)._connect(client)

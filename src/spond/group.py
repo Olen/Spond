@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 from pydantic import Field
 
 from . import JSONDict
-from ._model import SpondModel
+from ._model import SpondModel, Timestamp
 from ._saveable import ConnectedModel
 from .person import Member, PersonProfile
 
@@ -62,7 +61,7 @@ class Group(ConnectedModel):
     welcome_message: str | None = None
     image_url: str | None = None
     signup_url: str | None = None
-    created_time: datetime | None = None
+    created_time: Timestamp | None = None
     members: list[Member] = Field(default_factory=list)
     subgroups: list[Subgroup] = Field(default_factory=list, alias="subGroups")
     roles: list[Role] = Field(default_factory=list)
@@ -93,6 +92,11 @@ class Group(ConnectedModel):
         ```python
         Path("members.xlsx").write_bytes(await group.get_members_xlsx())
         ```
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed.
         """
         client = self._connected_client
         url = client._url("group", self.uid, "exportMembers")
@@ -102,8 +106,7 @@ class Group(ConnectedModel):
 
 def group_from_api(data: JSONDict, client: Spond) -> Group:
     """Return a `Group`, with members that can be changed."""
-    group = Group.model_validate(data)
-    group._client = client
+    group = Group.from_api(data)._connect(client)
     for member in group.members:
         member._connect_to_group(client, group.uid)
     return group

@@ -79,6 +79,4 @@ def print_lineup(event: Match, lineup: Lineup, formations: dict[str, str]) -> No
         print(f"Substitutes: {', '.join(first_name(p) for p in lineup.substitutes)}")
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
 asyncio.run(main())

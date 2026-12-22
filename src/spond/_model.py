@@ -2,11 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import date
-from typing import Annotated, Any
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    PlainSerializer,
+    ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+)
 from pydantic.alias_generators import to_camel
+
+if TYPE_CHECKING:
+    from . import JSONDict
+
+_FROM_API = {"from_api": True}
 
 
 class SpondModel(BaseModel):
@@ -29,6 +43,19 @@ class SpondModel(BaseModel):
         hide_input_in_errors=True,  # Keeps personal details out of logs.
     )
 
+    @classmethod
+    def from_api(cls, data: JSONDict) -> Self:
+        """Create an object from what Spond has sent."""
+        return cls.model_validate(data, context=_FROM_API)
+
+    def __repr__(self) -> str:
+        # The default has all the contents, which may be personal details.
+        return str(self)
+
+    def __contains__(self, name: object) -> bool:
+        # Without this, `"location" in event` would always be False.
+        raise TypeError("Use attributes, such as `event.location is not None`.")
+
     def __eq__(self, other: object) -> bool:
         # Pydantic would also compare private attributes, such as the client.
         if not isinstance(other, SpondModel):
@@ -40,18 +67,33 @@ class SpondModel(BaseModel):
         )
 
 
-def _parse_date(value: Any) -> Any:  # noqa: ANN401
-    """Return None for dates that don't exist, such as `2012-03-99`."""
-    if not isinstance(value, str):
-        return value
+def _validate_date(
+    value: Any,  # noqa: ANN401
+    validate: ValidatorFunctionWrapHandler,
+    info: ValidationInfo,
+) -> date | None:
+    """Accept invalid dates from Spond, such as `2012-03-99`, but not from users."""
     try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
+        return validate(value)
+    except ValidationError:
+        if info.context == _FROM_API:
+            return None
+        raise
 
 
-LenientDate = Annotated[date | None, BeforeValidator(_parse_date)]
+LenientDate = Annotated[date | None, WrapValidator(_validate_date)]
 """A date that is None if Spond sends an invalid one."""
+
+
+def _format_time(value: datetime) -> str:
+    """Return the time as Spond writes it, for example `2026-12-01T10:00:00Z`."""
+    utc = value.astimezone(UTC)
+    precision = "milliseconds" if utc.microsecond >= 1000 else "seconds"
+    return utc.isoformat(timespec=precision).replace("+00:00", "Z")
+
+
+Timestamp = Annotated[AwareDatetime, PlainSerializer(_format_time, when_used="json")]
+"""A time with a time zone."""
 
 
 def join_names(first_name: str, last_name: str) -> str:

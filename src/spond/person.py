@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field, PrivateAttr
 
 from . import JSONDict
-from ._model import LenientDate, SpondModel, join_names
+from ._model import LenientDate, SpondModel, Timestamp, join_names
 from ._saveable import ConnectedModel, SaveableModel
 
 if TYPE_CHECKING:
@@ -26,6 +25,9 @@ class PersonProfile(SpondModel):
     image_url: str | None = None
     contact_method: str | None = None
     unable_to_reach: bool = False
+
+    def __str__(self) -> str:
+        return f"PersonProfile(uid={self.uid!r})"
 
 
 class Person(ConnectedModel):
@@ -60,7 +62,7 @@ class Person(ConnectedModel):
             The request failed.
         """
         if self.profile is None:
-            raise ValueError(f"{self.full_name} has no Spond account.")
+            raise ValueError(f"The person with uid {self.uid!r} has no Spond account.")
         await self._connected_client._send_chat_message(
             {
                 "text": text,
@@ -92,7 +94,7 @@ class Member(Person, SaveableModel):
 
     _KEPT_ON_SAVE: ClassVar[frozenset[str]] = frozenset({"guardians"})
 
-    created_time: datetime | None = Field(default=None, frozen=True)
+    created_time: Timestamp | None = Field(default=None, frozen=True)
     date_of_birth: LenientDate = None
     gender: str | None = None
     nationality: str | None = None
@@ -114,10 +116,13 @@ class Member(Person, SaveableModel):
         self._connect(client)
         self._group_uid = group_uid
         for guardian in self.guardians:
-            guardian._client = client
+            guardian._connect(client)
             guardian._group_uid = group_uid
 
     async def _send_changes(self, client: Spond, changes: JSONDict) -> JSONDict:
         url = client._url("group", self._group_uid, "member")
         async with client._request("post", url, json={"id": self.uid, **changes}) as r:
-            return await r.json()
+            reply = await r.json()
+        # Keep the guardians on this object, which are connected to the client.
+        reply.pop("guardians", None)
+        return reply

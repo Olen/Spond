@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+import copy
+import pickle
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -94,6 +97,18 @@ class TestSave:
 
         assert api.requests[0].json == {"heading": "Match"}
         assert event.description == "Changed by others"
+
+    @pytest.mark.asyncio
+    async def test_does_not_add_empty_fields_to_the_dictionary(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        reply = reply_to_save(heading="Match")
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(heading="Match")
+
+        dumped = event.model_dump(mode="json", exclude_unset=True)
+        assert dumped == {**EVENT, "heading": "Match"}
 
     @pytest.mark.asyncio
     async def test_sends_nothing_without_changes(
@@ -257,11 +272,158 @@ class TestSave:
         assert match.match_info.opponent_name == "Rivals"
 
     @pytest.mark.asyncio
+    async def test_ignored_change_inside_a_field_raises(
+        self, api: FakeApi, match: Match
+    ) -> None:
+        """Spond saves the name of the opponent, but not the score."""
+        info = {"teamName": "Us", "opponentName": "Rivals", "scoresSet": False}
+        reply = reply_to_save(matchEvent=True, matchInfo=info)
+        api.reply("post", "sponds/E1", reply)
+
+        match.match_info.opponent_name = "Rivals"
+        match.match_info.team_score = 3
+        with pytest.raises(ChangesNotSavedError, match="match_info"):
+            await match.save()
+
+        assert match.match_info.team_score == 3
+
+    @pytest.mark.asyncio
+    async def test_new_location_may_keep_the_old_id(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        location = {"id": "L1", "address": "Street 2"}
+        api.reply("post", "sponds/E1", reply_to_save(location=location))
+
+        await event.update(location=Location(address="Street 2"))
+
+        assert event.location is not None
+        assert event.location.uid == "L1"
+
+    @pytest.mark.asyncio
+    async def test_changes_made_during_a_save_are_kept(
+        self, api: FakeApi, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def edit_during_save(client: Spond, changes: JSONDict) -> JSONDict:
+            event.description = "Written during the save"
+            return reply_to_save(heading="Match")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Event, "_send_changes", staticmethod(edit_during_save))
+            await event.update(heading="Match")
+        assert event.heading == "Match"
+        assert event.description == "Written during the save"
+
+        new = "Written during the save"
+        api.reply("post", "sponds/E1", reply_to_save(heading="Match", description=new))
+        await event.save()
+        assert api.requests[0].json == {"description": new}
+
+    @pytest.mark.asyncio
+    async def test_overlapping_saves_of_the_same_change(
+        self, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def slow_reply(client: Spond, changes: JSONDict) -> JSONDict:
+            await asyncio.sleep(0)
+            return reply_to_save(heading="Match")
+
+        monkeypatch.setattr(Event, "_send_changes", staticmethod(slow_reply))
+        event.heading = "Match"
+
+        await asyncio.gather(event.save(), event.save())
+
+        assert event.heading == "Match"
+
+    @pytest.mark.asyncio
+    async def test_responses_changed_during_a_save_are_kept(
+        self, api: FakeApi, event: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        api.reply("put", "sponds/E1/responses/M2", {"acceptedIds": ["M1", "M2"]})
+
+        async def answer_during_save(client: Spond, changes: JSONDict) -> JSONDict:
+            await event.change_response("M2", accepted=True)
+            return reply_to_save(heading="Match")
+
+        monkeypatch.setattr(Event, "_send_changes", staticmethod(answer_during_save))
+        await event.update(heading="Match")
+
+        assert event.responses.accepted_uids == ["M1", "M2"]
+
+    @pytest.mark.asyncio
+    async def test_ignored_part_of_a_new_field_raises(
+        self, api: FakeApi, client: Spond
+    ) -> None:
+        event = event_from_api({"id": "E1"}, client)
+        api.reply("post", "sponds/E1", {"id": "E1", "location": {"address": "Street"}})
+
+        with pytest.raises(ChangesNotSavedError, match="location"):
+            await event.update(location=Location(feature="Arena", address="Street"))
+
+        assert event.location is not None
+        assert event.location.feature == "Arena"
+
+    @pytest.mark.asyncio
+    async def test_update_with_an_iterator(self, api: FakeApi, event: Event) -> None:
+        api.reply("post", "sponds/E1", reply_to_save(attachments=["FILE"]))
+
+        await event.update(attachments=iter(["FILE"]))
+
+        assert api.requests[0].json == {"attachments": ["FILE"]}
+
+    @pytest.mark.asyncio
+    async def test_takes_over_new_responses(self, api: FakeApi, event: Event) -> None:
+        reply = reply_to_save(heading="Match", responses={"acceptedIds": ["M1", "M2"]})
+        api.reply("post", "sponds/E1", reply)
+
+        await event.update(heading="Match")
+
+        assert event.responses.accepted_uids == ["M1", "M2"]
+
+    @pytest.mark.asyncio
+    async def test_same_time_in_another_time_zone_is_no_change(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        assert event.start_time is not None
+        event.start_time = event.start_time.astimezone(timezone(timedelta(hours=1)))
+
+        await event.save()
+
+        assert api.requests == []
+
+    @pytest.mark.asyncio
+    async def test_update_with_one_invalid_value_changes_nothing(
+        self, api: FakeApi, event: Event
+    ) -> None:
+        with pytest.raises(ValueError, match="start_time|startTimestamp"):
+            await event.update(heading="Match", start_time="tomorrow")
+
+        assert event.heading == "Training"
+        assert api.requests == []
+
+    @pytest.mark.asyncio
     async def test_without_client_raises(self) -> None:
         event = Event.model_validate(EVENT)
 
         with pytest.raises(RuntimeError, match="was not fetched"):
             await event.update(heading="Match")
+
+
+@pytest.mark.asyncio
+async def test_deep_copy_shares_the_client(api: FakeApi, event: Event) -> None:
+    api.reply("post", "sponds/E1", reply_to_save(heading="Copy"))
+
+    duplicate = copy.deepcopy(event)
+    await duplicate.update(heading="Copy")
+
+    assert event.heading == "Training"
+    assert duplicate.heading == "Copy"
+
+
+def test_pickle_leaves_out_the_client(event: Event) -> None:
+    pickled = pickle.dumps(event)
+
+    assert b"PASSWORD" not in pickled
+    assert b"TOKEN" not in pickled
+    assert pickle.loads(pickled) == event
 
 
 def test_events_from_different_clients_can_be_equal(event: Event) -> None:
