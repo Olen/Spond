@@ -57,7 +57,7 @@ async def main() -> None:
     s = spond.Spond(username=username, password=password)
 
     formations = {f["id"]: f for f in await s.get_formations()}
-    events = await s.get_events(max_events=100) or []
+    events = await s.get_events(max_events=100)
 
     for event in events:
         if not event.get("matchEvent"):

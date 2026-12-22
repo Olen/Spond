@@ -471,20 +471,18 @@ class TestGroupMethods:
             await s.get_group("")
 
     @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
     async def test_get_group__no_groups_available_raises_keyerror(
-        self, mock_token: str
+        self, mock_get: MagicMock, mock_token: str
     ) -> None:
-        """`get_groups()` is documented to return None when no groups exist;
-        `get_group()` should surface this as KeyError, not TypeError."""
-
+        """Spond returns an empty list for an account without groups."""
+        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        s.groups = None
-        s.get_groups = AsyncMock()  # type: ignore[method-assign]
-        # leaves self.groups as None
 
         with pytest.raises(KeyError):
             await s.get_group("ID1")
+        await s.clientsession.close()
 
 
 class TestSendMessage:

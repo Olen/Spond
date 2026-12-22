@@ -53,7 +53,7 @@ class Spond(_SpondBase):
 
     async def main() -> None:
         s = spond.Spond(username="me@example.invalid", password="secret")
-        groups = await s.get_groups() or []
+        groups = await s.get_groups()
         for g in groups:
             print(g["name"])
         await s.clientsession.close()
@@ -130,7 +130,7 @@ class Spond(_SpondBase):
             return self.profile
 
     @_SpondBase.require_authentication
-    async def get_groups(self) -> list[JSONDict] | None:
+    async def get_groups(self) -> list[JSONDict]:
         """Retrieve every group the authenticated user is a member of.
 
         Each group dict includes a `members` list, with each member dict
@@ -141,9 +141,9 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of groups, each represented as a dictionary. `None` if the
-            account has no groups at all.
+        list[JSONDict]
+            A list of groups, each represented as a dictionary. Empty if the
+            account has no groups.
         """
         url = f"{self.api_url}groups/"
         async with self.clientsession.get(url, headers=self.auth_headers) as r:
@@ -204,10 +204,8 @@ class Spond(_SpondBase):
         KeyError
             If no match is found across any group or guardian.
         """
-        if not self.groups:
-            await self.get_groups()
-
-        for group in self.groups:  # type: ignore[union-attr]
+        groups = self.groups or await self.get_groups()
+        for group in groups:
             for member in group["members"]:
                 if self._match_person(member, user):
                     return member
@@ -250,7 +248,7 @@ class Spond(_SpondBase):
         group_id: str | None = None,
         max_posts: int = 20,
         include_comments: bool = True,
-    ) -> list[JSONDict] | None:
+    ) -> list[JSONDict]:
         """
         Retrieve posts from group walls.
 
@@ -272,8 +270,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of posts, each represented as a dictionary, or None if no
+        list[JSONDict]
+            A list of posts, each represented as a dictionary. Empty if no
             posts are available.
 
         Raises
@@ -395,7 +393,7 @@ class Spond(_SpondBase):
             return await r.json()
 
     @_SpondBase.require_authentication
-    async def get_messages(self, max_chats: int = 100) -> list[JSONDict] | None:
+    async def get_messages(self, max_chats: int = 100) -> list[JSONDict]:
         """Retrieve recent chats (one-to-one and group conversations).
 
         "Chats" here refers to the in-app direct/group messaging feature, not
@@ -412,8 +410,8 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-            A list of chat objects ordered by most recent activity. `None` if
+        list[JSONDict]
+            A list of chat objects ordered by most recent activity. Empty if
             the account has no chats.
         """
         if not self._auth:
@@ -546,7 +544,7 @@ class Spond(_SpondBase):
         max_start: datetime | None = None,
         min_start: datetime | None = None,
         max_events: int = 100,
-    ) -> list[JSONDict] | None:
+    ) -> list[JSONDict]:
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
@@ -599,9 +597,9 @@ class Spond(_SpondBase):
 
         Returns
         -------
-        list[JSONDict] or None
-             A list of events, each represented as a dictionary, or None if no events
-             are available.
+        list[JSONDict]
+            A list of events, each represented as a dictionary. Empty if no
+            events are available.
 
         Raises
         ------
@@ -1086,9 +1084,7 @@ class Spond(_SpondBase):
         Events are fetched directly by uid. Groups are looked up in
         `self.groups`, triggering a fetch via `get_groups()` if the cache is
         empty, then linearly scanned for a matching `id`. Raises `KeyError`
-        cleanly (rather than `TypeError`) when the cache remains empty after
-        the fetch attempt — `get_groups()` may legitimately return `None` if
-        the account has no groups available.
+        when nothing matches, also when the account has no groups.
 
         Parameters
         ----------
