@@ -34,6 +34,13 @@ These are the changes since 1.3.0b1. If you come from 1.2.1, please read "Breaki
   | `EventNotFoundError`, `GroupNotFoundError`, `PersonNotFoundError` | A lookup finds nothing | `KeyError` |
   | `SpondError` | All errors from this library, including `AuthenticationError` | |
 
+- **`async with`** closes the session for you, also when something fails. It works for both `Spond` and `SpondClub`, and in version 2:
+
+  ```python
+  async with spond.Spond(username="me@example.invalid", password="secret") as s:
+      groups = await s.get_groups()
+  ```
+
 - `TwoFactorRequired` and `LoginAttemptsExceeded` can be copied and pickled.
 
 ### Documentation
