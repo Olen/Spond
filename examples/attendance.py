@@ -35,91 +35,89 @@ args = parser.parse_args()
 
 
 async def main() -> None:
-    session = spond.Spond(username=username, password=password)
-    events = await session.get_events(min_start=args.f, max_start=args.t)
-    EXPORT_DIRPATH.mkdir(exist_ok=True)
+    async with spond.Spond(username=username, password=password) as session:
+        events = await session.get_events(min_start=args.f, max_start=args.t)
+        EXPORT_DIRPATH.mkdir(exist_ok=True)
 
-    for e in events:
-        base_filename = _sanitise_filename(f"{e['startTimestamp']}-{e['heading']}")
-        filepath = EXPORT_DIRPATH / f"{base_filename}.csv"
-        with filepath.open("w", newline="") as csvfile:
-            spamwriter = csv.writer(
-                csvfile, delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL
-            )
-
-            spamwriter.writerow(
-                ["Start", "End", "Description", "Name", "Answer", "Organizer"]
-            )
-            for o in e["owners"]:
-                name = await _derive_member_name(session, o["id"])
-                spamwriter.writerow(
-                    [
-                        e["startTimestamp"],
-                        e["endTimestamp"],
-                        e["heading"],
-                        name,
-                        o["response"],
-                        "X",
-                    ]
+        for e in events:
+            base_filename = _sanitise_filename(f"{e['startTimestamp']}-{e['heading']}")
+            filepath = EXPORT_DIRPATH / f"{base_filename}.csv"
+            with filepath.open("w", newline="") as csvfile:
+                spamwriter = csv.writer(
+                    csvfile, delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL
                 )
-            if args.a is True:
-                for r in e["responses"]["acceptedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "accepted",
-                        ]
-                    )
-                for r in e["responses"]["declinedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "declined",
-                        ]
-                    )
-                for r in e["responses"]["unansweredIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "unanswered",
-                        ]
-                    )
-                for r in e["responses"]["unconfirmedIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "unconfirmed",
-                        ]
-                    )
-                for r in e["responses"]["waitinglistIds"]:
-                    name = await _derive_member_name(session, r)
-                    spamwriter.writerow(
-                        [
-                            e["startTimestamp"],
-                            e["endTimestamp"],
-                            e["heading"],
-                            name,
-                            "waitinglist",
-                        ]
-                    )
 
-    await session.clientsession.close()
+                spamwriter.writerow(
+                    ["Start", "End", "Description", "Name", "Answer", "Organizer"]
+                )
+                for o in e["owners"]:
+                    name = await _derive_member_name(session, o["id"])
+                    spamwriter.writerow(
+                        [
+                            e["startTimestamp"],
+                            e["endTimestamp"],
+                            e["heading"],
+                            name,
+                            o["response"],
+                            "X",
+                        ]
+                    )
+                if args.a is True:
+                    for r in e["responses"]["acceptedIds"]:
+                        name = await _derive_member_name(session, r)
+                        spamwriter.writerow(
+                            [
+                                e["startTimestamp"],
+                                e["endTimestamp"],
+                                e["heading"],
+                                name,
+                                "accepted",
+                            ]
+                        )
+                    for r in e["responses"]["declinedIds"]:
+                        name = await _derive_member_name(session, r)
+                        spamwriter.writerow(
+                            [
+                                e["startTimestamp"],
+                                e["endTimestamp"],
+                                e["heading"],
+                                name,
+                                "declined",
+                            ]
+                        )
+                    for r in e["responses"]["unansweredIds"]:
+                        name = await _derive_member_name(session, r)
+                        spamwriter.writerow(
+                            [
+                                e["startTimestamp"],
+                                e["endTimestamp"],
+                                e["heading"],
+                                name,
+                                "unanswered",
+                            ]
+                        )
+                    for r in e["responses"]["unconfirmedIds"]:
+                        name = await _derive_member_name(session, r)
+                        spamwriter.writerow(
+                            [
+                                e["startTimestamp"],
+                                e["endTimestamp"],
+                                e["heading"],
+                                name,
+                                "unconfirmed",
+                            ]
+                        )
+                    for r in e["responses"]["waitinglistIds"]:
+                        name = await _derive_member_name(session, r)
+                        spamwriter.writerow(
+                            [
+                                e["startTimestamp"],
+                                e["endTimestamp"],
+                                e["heading"],
+                                name,
+                                "waitinglist",
+                            ]
+                        )
 
 
 async def _derive_member_name(spond_session: spond.Spond, member_id: str) -> str:

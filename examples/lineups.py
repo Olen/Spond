@@ -54,30 +54,27 @@ def pitch_rows(players: list[dict]) -> list[str]:
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
+    async with spond.Spond(username=username, password=password) as s:
+        formations = {f["id"]: f for f in await s.get_formations()}
+        events = await s.get_events(max_events=100)
 
-    formations = {f["id"]: f for f in await s.get_formations()}
-    events = await s.get_events(max_events=100)
-
-    for event in events:
-        if not event.get("matchEvent"):
-            continue
-        for lineup in await s.get_lineups(event["id"]):
-            formation = formations.get(lineup.get("formationId"))
-            print(f"\n{event['heading']} - {event['startTimestamp'][:10]}")
-            print(
-                f"{lineup['name']}: "
-                f"{formation['name'] if formation else 'no formation template'}"
-            )
-            print("+" + "-" * PITCH_WIDTH + "+  attacking")
-            for row in pitch_rows(lineup["players"]):
-                print(f"|{row}|")
-            print("+" + "-" * PITCH_WIDTH + "+  own goal")
-            substitutes = [first_name(p) for p in lineup["substitutes"]]
-            if substitutes:
-                print(f"Substitutes: {', '.join(substitutes)}")
-
-    await s.clientsession.close()
+        for event in events:
+            if not event.get("matchEvent"):
+                continue
+            for lineup in await s.get_lineups(event["id"]):
+                formation = formations.get(lineup.get("formationId"))
+                print(f"\n{event['heading']} - {event['startTimestamp'][:10]}")
+                print(
+                    f"{lineup['name']}: "
+                    f"{formation['name'] if formation else 'no formation template'}"
+                )
+                print("+" + "-" * PITCH_WIDTH + "+  attacking")
+                for row in pitch_rows(lineup["players"]):
+                    print(f"|{row}|")
+                print("+" + "-" * PITCH_WIDTH + "+  own goal")
+                substitutes = [first_name(p) for p in lineup["substitutes"]]
+                if substitutes:
+                    print(f"Substitutes: {', '.join(substitutes)}")
 
 
 loop = asyncio.new_event_loop()
