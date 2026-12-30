@@ -42,14 +42,15 @@ password = 'Pa55worD'
 group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
 
 async def main():
-    s = spond.Spond(username=username, password=password)
-    group = await s.get_group(group_id)
-    print(group['name'])
-    await s.clientsession.close()
+    async with spond.Spond(username=username, password=password) as s:
+        group = await s.get_group(group_id)
+        print(group['name'])
 
 asyncio.run(main())
 
 ```
+
+`async with` closes the connection at the end. If the client has to live longer than a block, call `await s.clientsession.close()` when you are done.
 
 ### SMS two-factor authentication
 
@@ -61,8 +62,7 @@ import asyncio
 from spond import TwoFactorRequired, spond
 
 async def main():
-    s = spond.Spond(username="me@example.invalid", password="secret")
-    try:
+    async with spond.Spond(username="me@example.invalid", password="secret") as s:
         try:
             groups = await s.get_groups()
         except TwoFactorRequired as challenge:
@@ -70,8 +70,6 @@ async def main():
             await s.login_2fa(input("SMS code: "))
             groups = await s.get_groups()
         print(groups)
-    finally:
-        await s.clientsession.close()
 
 asyncio.run(main())
 ```
