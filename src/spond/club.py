@@ -137,7 +137,7 @@ class SpondClub(_SpondBase):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         url = f"{self.api_url}transactions"
