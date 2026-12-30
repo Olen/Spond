@@ -9,7 +9,7 @@ events, posts, and chats. For the separate Spond Club finance API, see
 
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime, time
 from typing import TYPE_CHECKING, ClassVar
 
 from . import (
@@ -22,7 +22,7 @@ from ._event_template import _EVENT_TEMPLATE
 from .base import _SpondBase
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import date
 
     from spond import TwoFactorCodeProvider
 
@@ -78,7 +78,6 @@ class Spond(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
-    _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
     _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
 
     def __init__(
@@ -528,7 +527,7 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}posts/{post_id}/comments"
+        url = self._url("posts", post_id, "comments")
         data: JSONDict = {"text": text, "notifications": {"mentions": []}}
         return await self._post_authenticated(url, data)
 
@@ -653,10 +652,10 @@ class Spond(_SpondBase):
         subgroup_id: str | None = None,
         include_scheduled: bool = False,
         include_hidden: bool = False,
-        max_end: datetime | None = None,
-        min_end: datetime | None = None,
-        max_start: datetime | None = None,
-        min_start: datetime | None = None,
+        max_end: datetime | date | None = None,
+        min_end: datetime | date | None = None,
+        max_start: datetime | date | None = None,
+        min_start: datetime | date | None = None,
         max_events: int = 100,
     ) -> list[JSONDict]:
         """Retrieve events visible to the authenticated user.
@@ -664,6 +663,10 @@ class Spond(_SpondBase):
         Filters can narrow by group/subgroup, by start/end timestamp window,
         and by visibility (scheduled, hidden). The full response is cached on
         `self.events`.
+
+        A `datetime` without a time zone is taken as local time, and a `date`
+        as the start of that day in local time. If an event has a meetup time,
+        Spond uses that as the start of the event.
 
         Parameters
         ----------
@@ -682,19 +685,19 @@ class Spond(_SpondBase):
             Include hidden events.
             Uses `includeHidden` API parameter.
             'includeHidden' filter is only available inside a group.
-        max_end : datetime, optional
+        max_end : datetime or date, optional
             Only include events which end before or at this datetime.
             Uses `maxEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
-        min_end : datetime, optional
+        min_end : datetime or date, optional
             Only include events which end after or at this datetime.
             Uses `minEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
-        max_start : datetime, optional
+        max_start : datetime or date, optional
             Only include events which start before or at this datetime.
             Uses `maxStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
-        min_start : datetime, optional
+        min_start : datetime or date, optional
             Only include events which start after or at this datetime.
             Uses `minStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
@@ -720,13 +723,13 @@ class Spond(_SpondBase):
             "scheduled": str(include_scheduled),
         }
         if max_end:
-            params["maxEndTimestamp"] = max_end.strftime(self._DT_FORMAT)
+            params["maxEndTimestamp"] = self._to_filter_timestamp(max_end)
         if max_start:
-            params["maxStartTimestamp"] = max_start.strftime(self._DT_FORMAT)
+            params["maxStartTimestamp"] = self._to_filter_timestamp(max_start)
         if min_end:
-            params["minEndTimestamp"] = min_end.strftime(self._DT_FORMAT)
+            params["minEndTimestamp"] = self._to_filter_timestamp(min_end)
         if min_start:
-            params["minStartTimestamp"] = min_start.strftime(self._DT_FORMAT)
+            params["minStartTimestamp"] = self._to_filter_timestamp(min_start)
         if group_id:
             params["groupId"] = group_id
         if subgroup_id:
@@ -768,7 +771,7 @@ class Spond(_SpondBase):
         if not uid:
             # `sponds/` with no uid is the list endpoint.
             raise EventNotFoundError(f"No event with id='{uid}'.")
-        url = f"{self.api_url}sponds/{uid}"
+        url = self._url("sponds", uid)
         # Without this, `comments` is missing from the event.
         params = {"includeComments": "true"}
         async with self.clientsession.get(
@@ -884,6 +887,16 @@ class Spond(_SpondBase):
 
         return await self._post_authenticated(f"{self.api_url}sponds", data)
 
+    @classmethod
+    def _to_filter_timestamp(cls, value: datetime | date) -> str:
+        """Format a filter from `get_events()` as a UTC timestamp for the API.
+
+        Values without a time zone are taken as local time.
+        """
+        if not isinstance(value, datetime):
+            value = datetime.combine(value, time.min)
+        return cls._to_api_timestamp(value)
+
     @staticmethod
     def _to_api_timestamp(value: datetime) -> str:
         """Format a timezone-aware datetime as a UTC timestamp for the API,
@@ -958,7 +971,7 @@ class Spond(_SpondBase):
             ],
         }
         return await self._post_authenticated(
-            f"{self.api_url}sponds/{uid}/recipients", data
+            self._url("sponds", uid, "recipients"), data
         )
 
     @staticmethod
@@ -1018,7 +1031,7 @@ class Spond(_SpondBase):
             raise ValueError(f"These keys can't be updated: {unknown_keys}")
 
         event = await self.get_event(uid)
-        url = f"{self.api_url}sponds/{uid}"
+        url = self._url("sponds", uid)
 
         base_event = self._EVENT_TEMPLATE.copy()
         for key in base_event:
@@ -1062,7 +1075,7 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/export"
+        url = self._url("sponds", uid, "export")
         async with self._request("get", url) as r:
             return await r.read()
 
@@ -1109,7 +1122,7 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/lineups"
+        url = self._url("sponds", uid, "lineups")
         async with self._request("get", url) as r:
             return await r.json()
 
@@ -1175,7 +1188,7 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/responses/{user}"
+        url = self._url("sponds", uid, "responses", user)
         async with self._request("put", url, json=payload) as r:
             return await r.json()
 
@@ -1206,7 +1219,7 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
 
-        url = f"{self.api_url}group/{group_id}/member"
+        url = self._url("group", group_id, "member")
         async with self._request("post", url, json=member) as r:
             return await r.json()
 
@@ -1232,6 +1245,6 @@ class Spond(_SpondBase):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}group/{group_id}/exportMembers"
+        url = self._url("group", group_id, "exportMembers")
         async with self._request("get", url) as r:
             return await r.read()

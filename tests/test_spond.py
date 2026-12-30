@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta, timezone
+import time
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
+from yarl import URL
 
 from spond import (
     AuthenticationError,
@@ -22,7 +24,7 @@ from spond.club import SpondClub
 from spond.spond import Spond
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from spond import JSONDict
 
@@ -428,6 +430,49 @@ class TestEventMethods:
         with pytest.raises(SpondAPIError, match="403"):
             await s.update_member(group_id="GID1", member={"id": "M1"})
         await s.clientsession.close()
+
+
+class TestEventDateFilters:
+    @pytest.fixture
+    def oslo_time(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Europe/Oslo")
+            time.tzset()
+            yield
+        time.tzset()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("oslo_time")
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (datetime(2026, 11, 16, 15, 30, tzinfo=UTC), "2026-11-16T15:30:00.000Z"),
+            (
+                datetime(2026, 11, 16, 1, tzinfo=timezone(timedelta(hours=5))),
+                "2026-11-15T20:00:00.000Z",
+            ),
+            (datetime(2026, 11, 16, 15, 30), "2026-11-16T14:30:00.000Z"),
+            (datetime(2026, 7, 16, 15, 30), "2026-07-16T13:30:00.000Z"),
+            (date(2026, 11, 16), "2026-11-15T23:00:00.000Z"),
+        ],
+    )
+    async def test_get_events__sends_the_exact_time(
+        self, value: date, expected: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value=[])
+            await s.get_events(
+                min_start=value, max_start=value, min_end=value, max_end=value
+            )
+        await s.clientsession.close()
+
+        params = mock_get.call_args.kwargs["params"]
+        assert params["minStartTimestamp"] == expected
+        assert params["maxStartTimestamp"] == expected
+        assert params["minEndTimestamp"] == expected
+        assert params["maxEndTimestamp"] == expected
 
 
 class TestGroupMethods:
@@ -1352,6 +1397,58 @@ class TestFailedRequests:
         return request
 
 
+class TestIdsInUrls:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "args", "path"),
+        [
+            ("get_event", ["../groups"], "sponds/..%2Fgroups"),
+            ("get_event", ["ID1?max=1"], "sponds/ID1%3Fmax%3D1"),
+            ("get_lineups", ["../groups"], "sponds/..%2Fgroups/lineups"),
+            ("get_event_attendance_xlsx", ["ID1#"], "sponds/ID1%23/export"),
+            ("get_members_xlsx", ["a/b"], "group/a%2Fb/exportMembers"),
+        ],
+    )
+    async def test_ids_are_escaped(
+        self,
+        method: str,
+        args: list[str],
+        path: str,
+        mock_token: str,
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value={})
+            response.read = AsyncMock(return_value=b"")
+            await getattr(s, method)(*args)
+        await s.clientsession.close()
+
+        assert mock_get.call_args.args == (f"https://api.spond.com/core/v1/{path}",)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("uid", "user"), [("ID1", ".."), ("..", "USER1"), ("ID1", "")]
+    )
+    async def test_ids_that_change_the_path_are_refused(
+        self, uid: str, user: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with (
+            patch("aiohttp.ClientSession.put") as mock_put,
+            pytest.raises(ValueError, match="not a valid id"),
+        ):
+            await s.change_response(uid, user, {"accepted": "true"})
+        await s.clientsession.close()
+
+        mock_put.assert_not_called()
+
+    def test_escaped_ids_stay_escaped_when_sent(self) -> None:
+        """`aiohttp` parses the address with `yarl`, which must not undo it."""
+        url = "https://api.spond.com/core/v1/sponds/..%2Fgroups"
+        assert URL(url).raw_path == "/core/v1/sponds/..%2Fgroups"
+
+
 class TestClubTransactions:
     CLUB_TRANSACTIONS: list[JSONDict] = [{"id": number} for number in range(60)]
 
@@ -1945,7 +2042,7 @@ class TestSmsTwoFactor:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
-        with pytest.raises(AuthenticationError, match="503"):
+        with pytest.raises(SpondAPIError, match="503"):
             await s.resend_2fa()
         await s.clientsession.close()
 
