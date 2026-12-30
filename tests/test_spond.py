@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta, timezone
+import time
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
+from yarl import URL
 
 from spond import AuthenticationError, LoginAttemptsExceeded, TwoFactorRequired
 from spond.base import _SpondBase
@@ -17,7 +19,7 @@ from spond.club import SpondClub
 from spond.spond import Spond
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from spond import JSONDict
 
@@ -180,7 +182,7 @@ class TestEventMethods:
         events list (regression test for #239)."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        # Not consumed by `_get_entity()`, which now fetches events over HTTP.
+        # Not used by `get_event()`, which fetches the event over HTTP.
         # Retained as the decoy for the `result is not s.events` assertion below.
         s.events = [{"id": "ID1", "heading": "Old"}]
 
@@ -425,6 +427,49 @@ class TestEventMethods:
         await s.clientsession.close()
 
 
+class TestEventDateFilters:
+    @pytest.fixture
+    def oslo_time(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Europe/Oslo")
+            time.tzset()
+            yield
+        time.tzset()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("oslo_time")
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (datetime(2026, 11, 16, 15, 30, tzinfo=UTC), "2026-11-16T15:30:00.000Z"),
+            (
+                datetime(2026, 11, 16, 1, tzinfo=timezone(timedelta(hours=5))),
+                "2026-11-15T20:00:00.000Z",
+            ),
+            (datetime(2026, 11, 16, 15, 30), "2026-11-16T14:30:00.000Z"),
+            (datetime(2026, 7, 16, 15, 30), "2026-07-16T13:30:00.000Z"),
+            (date(2026, 11, 16), "2026-11-15T23:00:00.000Z"),
+        ],
+    )
+    async def test_get_events__sends_the_exact_time(
+        self, value: date, expected: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value=[])
+            await s.get_events(
+                min_start=value, max_start=value, min_end=value, max_end=value
+            )
+        await s.clientsession.close()
+
+        params = mock_get.call_args.kwargs["params"]
+        assert params["minStartTimestamp"] == expected
+        assert params["maxStartTimestamp"] == expected
+        assert params["minEndTimestamp"] == expected
+        assert params["maxEndTimestamp"] == expected
+
+
 class TestGroupMethods:
     @pytest.fixture
     def mock_groups(self) -> list[JSONDict]:
@@ -512,8 +557,7 @@ class TestSendMessage:
     async def test_send_message__continues_chat_when_chat_id_given(
         self, mock_post: MagicMock, mock_token: str
     ) -> None:
-        """With `chat_id`, the call should route through `_continue_chat()`
-        and properly await it (regression: the await was missing)."""
+        """With `chat_id`, the message is sent to that chat."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         s._auth = "MOCK_CHAT_AUTH"
@@ -527,10 +571,36 @@ class TestSendMessage:
         result = await s.send_message(text="hello", chat_id="CHAT1")
         await s.clientsession.close()
 
-        assert result == api_response  # was a coroutine before the fix
+        assert result == api_response
         mock_post.assert_called_once()
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"chatId": "CHAT1", "text": "hello", "type": "TEXT"}
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_send_message__logs_in_to_the_chat_server_once(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value={
+                "url": "https://chat.example.invalid",
+                "auth": "MOCK_CHAT_AUTH",
+            }
+        )
+
+        await s.send_message(text="first", chat_id="CHAT1")
+        await s.send_message(text="second", chat_id="CHAT1")
+        await s.clientsession.close()
+
+        assert [call.args[0] for call in mock_post.call_args_list] == [
+            "https://api.spond.com/core/v1/chat",
+            "https://chat.example.invalid/messages",
+            "https://chat.example.invalid/messages",
+        ]
+        chat_headers = [call.kwargs["headers"] for call in mock_post.call_args_list[1:]]
+        assert chat_headers == [{"auth": "MOCK_CHAT_AUTH"}] * 2
 
     @pytest.mark.asyncio
     async def test_send_message__missing_args_raises_valueerror(
@@ -1292,7 +1362,7 @@ class TestFailedRequests:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         event = AsyncMock(return_value={"id": "ID1"})
-        monkeypatch.setattr(s, "_fetch_event_by_uid", event)
+        monkeypatch.setattr(s, "get_event", event)
 
         with pytest.raises(ValueError, match="401: Not authenticated"):
             await s.update_event("ID1", {"description": "New"})
@@ -1320,6 +1390,58 @@ class TestFailedRequests:
         for http_method in ("get", "post", "put"):
             monkeypatch.setattr(f"aiohttp.ClientSession.{http_method}", request)
         return request
+
+
+class TestIdsInUrls:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "args", "path"),
+        [
+            ("get_event", ["../groups"], "sponds/..%2Fgroups"),
+            ("get_event", ["ID1?max=1"], "sponds/ID1%3Fmax%3D1"),
+            ("get_lineups", ["../groups"], "sponds/..%2Fgroups/lineups"),
+            ("get_event_attendance_xlsx", ["ID1#"], "sponds/ID1%23/export"),
+            ("get_members_xlsx", ["a/b"], "group/a%2Fb/exportMembers"),
+        ],
+    )
+    async def test_ids_are_escaped(
+        self,
+        method: str,
+        args: list[str],
+        path: str,
+        mock_token: str,
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value={})
+            response.read = AsyncMock(return_value=b"")
+            await getattr(s, method)(*args)
+        await s.clientsession.close()
+
+        assert mock_get.call_args.args == (f"https://api.spond.com/core/v1/{path}",)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("uid", "user"), [("ID1", ".."), ("..", "USER1"), ("ID1", "")]
+    )
+    async def test_ids_that_change_the_path_are_refused(
+        self, uid: str, user: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with (
+            patch("aiohttp.ClientSession.put") as mock_put,
+            pytest.raises(ValueError, match="not a valid id"),
+        ):
+            await s.change_response(uid, user, {"accepted": "true"})
+        await s.clientsession.close()
+
+        mock_put.assert_not_called()
+
+    def test_escaped_ids_stay_escaped_when_sent(self) -> None:
+        """`aiohttp` parses the address with `yarl`, which must not undo it."""
+        url = "https://api.spond.com/core/v1/sponds/..%2Fgroups"
+        assert URL(url).raw_path == "/core/v1/sponds/..%2Fgroups"
 
 
 class TestClubTransactions:
