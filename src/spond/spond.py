@@ -521,7 +521,7 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}posts/{post_id}/comments"
+        url = self._url("posts", post_id, "comments")
         data: JSONDict = {"text": text, "notifications": {"mentions": []}}
         return await self._post_authenticated(url, data)
 
@@ -762,7 +762,7 @@ class Spond(_SpondBase):
         if not uid:
             # `sponds/` with no uid is the list endpoint.
             raise KeyError(f"No event with id='{uid}'.")
-        url = f"{self.api_url}sponds/{uid}"
+        url = self._url("sponds", uid)
         # Without this, `comments` is missing from the event.
         params = {"includeComments": "true"}
         async with self.clientsession.get(
@@ -950,7 +950,7 @@ class Spond(_SpondBase):
             ],
         }
         return await self._post_authenticated(
-            f"{self.api_url}sponds/{uid}/recipients", data
+            self._url("sponds", uid, "recipients"), data
         )
 
     @staticmethod
@@ -1009,7 +1009,7 @@ class Spond(_SpondBase):
             raise ValueError(f"These keys can't be updated: {unknown_keys}")
 
         event = await self.get_event(uid)
-        url = f"{self.api_url}sponds/{uid}"
+        url = self._url("sponds", uid)
 
         base_event = self._EVENT_TEMPLATE.copy()
         for key in base_event:
@@ -1053,7 +1053,7 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/export"
+        url = self._url("sponds", uid, "export")
         async with self._request("get", url) as r:
             return await r.read()
 
@@ -1100,7 +1100,7 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/lineups"
+        url = self._url("sponds", uid, "lineups")
         async with self._request("get", url) as r:
             return await r.json()
 
@@ -1166,7 +1166,7 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}sponds/{uid}/responses/{user}"
+        url = self._url("sponds", uid, "responses", user)
         async with self._request("put", url, json=payload) as r:
             return await r.json()
 
@@ -1197,7 +1197,7 @@ class Spond(_SpondBase):
             Raised when the request to the API fails.
         """
 
-        url = f"{self.api_url}group/{group_id}/member"
+        url = self._url("group", group_id, "member")
         async with self._request("post", url, json=member) as r:
             return await r.json()
 
@@ -1223,6 +1223,6 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        url = f"{self.api_url}group/{group_id}/exportMembers"
+        url = self._url("group", group_id, "exportMembers")
         async with self._request("get", url) as r:
             return await r.read()

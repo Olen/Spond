@@ -23,6 +23,7 @@ from abc import ABC
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Any, ClassVar, Concatenate, Literal, ParamSpec, TypeVar
+from urllib.parse import quote
 
 import aiohttp
 
@@ -117,6 +118,17 @@ class _SpondBase(ABC):
             "content-type": "application/json",
             "Authorization": f"Bearer {self.token}",
         }
+
+    def _url(self, *parts: str) -> str:
+        """Return the address made of `parts`, for example `sponds/{uid}`.
+
+        Special characters are escaped, so an id can't change which address is
+        requested.
+        """
+        for part in parts:
+            if part in ("", ".", ".."):
+                raise ValueError(f"{part!r} is not a valid id.")
+        return self.api_url + "/".join(quote(part, safe="") for part in parts)
 
     @staticmethod
     def require_authentication(

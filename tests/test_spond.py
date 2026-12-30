@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
+from yarl import URL
 
 from spond import AuthenticationError, LoginAttemptsExceeded, TwoFactorRequired
 from spond.base import _SpondBase
@@ -1345,6 +1346,58 @@ class TestFailedRequests:
         for http_method in ("get", "post", "put"):
             monkeypatch.setattr(f"aiohttp.ClientSession.{http_method}", request)
         return request
+
+
+class TestIdsInUrls:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "args", "path"),
+        [
+            ("get_event", ["../groups"], "sponds/..%2Fgroups"),
+            ("get_event", ["ID1?max=1"], "sponds/ID1%3Fmax%3D1"),
+            ("get_lineups", ["../groups"], "sponds/..%2Fgroups/lineups"),
+            ("get_event_attendance_xlsx", ["ID1#"], "sponds/ID1%23/export"),
+            ("get_members_xlsx", ["a/b"], "group/a%2Fb/exportMembers"),
+        ],
+    )
+    async def test_ids_are_escaped(
+        self,
+        method: str,
+        args: list[str],
+        path: str,
+        mock_token: str,
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value={})
+            response.read = AsyncMock(return_value=b"")
+            await getattr(s, method)(*args)
+        await s.clientsession.close()
+
+        assert mock_get.call_args.args == (f"https://api.spond.com/core/v1/{path}",)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("uid", "user"), [("ID1", ".."), ("..", "USER1"), ("ID1", "")]
+    )
+    async def test_ids_that_change_the_path_are_refused(
+        self, uid: str, user: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with (
+            patch("aiohttp.ClientSession.put") as mock_put,
+            pytest.raises(ValueError, match="not a valid id"),
+        ):
+            await s.change_response(uid, user, {"accepted": "true"})
+        await s.clientsession.close()
+
+        mock_put.assert_not_called()
+
+    def test_escaped_ids_stay_escaped_when_sent(self) -> None:
+        """`aiohttp` parses the address with `yarl`, which must not undo it."""
+        url = "https://api.spond.com/core/v1/sponds/..%2Fgroups"
+        assert URL(url).raw_path == "/core/v1/sponds/..%2Fgroups"
 
 
 class TestClubTransactions:
