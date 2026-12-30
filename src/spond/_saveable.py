@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
@@ -59,17 +60,33 @@ class SaveableModel(ConnectedModel):
     _saved: JSONDict = PrivateAttr(default_factory=dict)
     """The contents Spond has, by the names Spond uses."""
 
+    _lock: asyncio.Lock = PrivateAttr(default_factory=asyncio.Lock)
+    """Held while changes are sent, so that overlapping calls wait for each other."""
+
     def _connect(self, client: Spond) -> Self:
         """Attach the client, and remember the current contents as saved."""
         self._saved = self._contents()
         return super()._connect(client)
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        """Return a copy with its own lock."""
+        memo = memo if memo is not None else {}
+        memo[id(self._lock)] = asyncio.Lock()
+        return super().__deepcopy__(memo)
+
+    def __getstate__(self) -> dict[Any, Any]:
+        """Use a new lock when pickling, since one in use can't be pickled."""
+        state = super().__getstate__()
+        state["__pydantic_private__"]["_lock"] = asyncio.Lock()
+        return state
 
     async def save(self) -> None:
         """Save the changes you have made to this object.
 
         Only the fields you have changed are sent, so changes made by others to
         other fields are kept. Afterwards, the object has the updated contents
-        from Spond. Nothing is sent if nothing has changed.
+        from Spond. Nothing is sent if nothing has changed. If another `save()` on
+        this object is still running, this waits for it first.
 
         Raises
         ------
@@ -82,6 +99,11 @@ class SaveableModel(ConnectedModel):
             A changed field had an unexpected value from Spond, see
             `UnexpectedValueWarning`. Saving it could delete that value.
         """
+        async with self._lock:
+            await self._save_changes()
+
+    async def _save_changes(self) -> None:
+        """Send the changes, and take over the updated contents."""
         client = self._connected_client
         changes = self._changes()
         if not changes:

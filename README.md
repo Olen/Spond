@@ -383,6 +383,7 @@ await event.update(heading="New heading", description="Bring water")
 ```
 
 - `save()` sends all your changes in one request. `update()` sets the fields and saves them in one line.
+- If you call `save()` or `event.invite()` several times at once on the same object, they run one after the other.
 - Only the fields you have changed are sent. If others have changed other fields in the meantime, their changes are kept, and the object is updated with them.
 - `None` or an empty value clears a field.
 - Fields that can't be changed raise an error when you set them, for example `event.responses`.

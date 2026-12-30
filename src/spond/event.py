@@ -316,6 +316,10 @@ class Event(SaveableModel):
         (`Member.respondent` is False), and doesn't say so. Check `responses`
         afterwards to see who is invited.
 
+        Spond only accepts the full list of invitees. Overlapping calls on this
+        object wait for each other, but if someone else invites members at the
+        same moment, one of the invitations can be lost.
+
         Parameters
         ----------
         member_uids : list[str], optional
@@ -338,6 +342,11 @@ class Event(SaveableModel):
         if not invite_all and member_uids is None:
             raise ValueError("Use either `member_uids` or `invite_all`.")
 
+        async with self._lock:
+            await self._send_invitations(member_uids)
+
+    async def _send_invitations(self, member_uids: list[str] | None) -> None:
+        """Invite the members, or the whole group if `member_uids` is None."""
         client = self._connected_client
         current = await client.get_event(self.uid)
         group = current.recipients.group

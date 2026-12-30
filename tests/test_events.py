@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -14,7 +15,11 @@ from spond import ChangesNotSavedError, SpondAPIError
 from spond.event import Event, Location, Match, event_from_api
 from spond.media import Attachment
 
+from .conftest import FakeResponse
+
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from spond import JSONDict
     from spond.spond import Spond
 
@@ -59,6 +64,36 @@ def match(client: Spond) -> Match:
     match = event_from_api({**EVENT, "matchEvent": True, "matchInfo": info}, client)
     assert isinstance(match, Match)
     return match
+
+
+class SlowSpondEvent:
+    """The event at Spond. Other calls can run while it answers."""
+
+    def __init__(self) -> None:
+        self.contents = copy.deepcopy(EVENT)
+
+    @asynccontextmanager
+    async def request(
+        self,
+        method: str,
+        url: str,
+        json: JSONDict | None = None,
+        params: JSONDict | None = None,
+    ) -> AsyncIterator[FakeResponse]:
+        if json is not None and url.endswith("/recipients"):
+            self.contents["responses"] = {"unansweredIds": json["groupMembers"]}
+        elif json is not None:
+            self.contents.update(json)
+        answer = copy.deepcopy(self.contents)
+        await asyncio.sleep(0)
+        yield FakeResponse(answer, 200)
+
+
+@pytest.fixture
+def spond_event(client: Spond, monkeypatch: pytest.MonkeyPatch) -> SlowSpondEvent:
+    slow_event = SlowSpondEvent()
+    monkeypatch.setattr(client, "_request", slow_event.request)
+    return slow_event
 
 
 class TestSave:
@@ -336,6 +371,20 @@ class TestSave:
         assert event.heading == "Match"
 
     @pytest.mark.asyncio
+    async def test_overlapping_save_can_set_the_old_value_back(
+        self, spond_event: SlowSpondEvent, event: Event
+    ) -> None:
+        event.heading = "Match"
+        first = asyncio.create_task(event.save())
+        await asyncio.sleep(0)
+        event.heading = "Training"
+        await event.save()
+        await first
+
+        assert spond_event.contents["heading"] == "Training"
+        assert event.heading == "Training"
+
+    @pytest.mark.asyncio
     async def test_responses_changed_during_a_save_are_kept(
         self, api: FakeApi, event: Event, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -421,6 +470,26 @@ async def test_deep_copy_shares_the_client(api: FakeApi, event: Event) -> None:
     assert duplicate.heading == "Copy"
 
 
+@pytest.mark.asyncio
+async def test_copies_made_during_a_save_can_be_saved(
+    spond_event: SlowSpondEvent, event: Event
+) -> None:
+    event.heading = "Match"
+    first = asyncio.create_task(event.save())
+    second = asyncio.create_task(event.save())
+    await asyncio.sleep(0)
+
+    deep_copy = copy.deepcopy(event)
+    unpickled = pickle.loads(pickle.dumps(event))
+    unpickled._connect(event._connected_client)
+    await asyncio.wait_for(deep_copy.update(description="Copy"), timeout=1)
+    await asyncio.wait_for(unpickled.update(description="Pickled"), timeout=1)
+    await asyncio.gather(first, second)
+
+    assert deep_copy.description == "Copy"
+    assert unpickled.description == "Pickled"
+
+
 def test_pickle_leaves_out_the_client(event: Event) -> None:
     pickled = pickle.dumps(event)
 
@@ -467,6 +536,17 @@ class TestInvite:
         }
         assert event.responses.unanswered_uids == ["M2", "M3"]
         assert event.heading == "Not saved yet"
+
+    @pytest.mark.asyncio
+    async def test_overlapping_invitations_are_all_sent(
+        self, spond_event: SlowSpondEvent, event: Event
+    ) -> None:
+        await asyncio.gather(event.invite(["M3"]), event.invite(["M4"]))
+
+        assert event.responses.all_uids == ["M1", "M2", "M3", "M4"]
+        assert spond_event.contents["responses"] == {
+            "unansweredIds": ["M1", "M2", "M3", "M4"]
+        }
 
     @pytest.mark.asyncio
     async def test_invite_all(self, api: FakeApi, event: Event) -> None:
