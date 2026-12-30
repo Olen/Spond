@@ -2713,6 +2713,7 @@ class TestAuthenticationDecoratorSession:
             (307, None),
             (403, []),
             (429, {"message": "Too many requests"}),
+            (429, []),
             (502, {"message": "Bad gateway"}),
         ],
     )
@@ -2732,7 +2733,7 @@ class TestAuthenticationDecoratorSession:
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
-        with pytest.raises((AuthenticationError, SpondAPIError)):
+        with pytest.raises(SpondAPIError, match=str(status)):
             await s.get_groups()
         assert not s.clientsession.closed
         assert await s.get_groups() == []

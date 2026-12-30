@@ -626,15 +626,11 @@ def _diagnostic_text(result: dict) -> dict[str, Any] | str:
 
 
 async def _read_json_object(response: aiohttp.ClientResponse) -> dict:
-    """Parse a JSON object body. An empty body is an empty dict."""
+    """Parse a JSON object body. Any other body is an empty dict."""
     try:
         parsed = await response.json(content_type=None)
     except (aiohttp.ContentTypeError, json.JSONDecodeError):
         return {}
-    if parsed is None:
-        return {}
-    if not isinstance(parsed, dict):
-        raise AuthenticationError(
-            "Login failed. (no recognised diagnostic fields in response)"
-        )
-    return parsed
+    if isinstance(parsed, dict):
+        return parsed
+    return {}
