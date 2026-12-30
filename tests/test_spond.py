@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta, timezone
+import time
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,7 +18,7 @@ from spond.club import SpondClub
 from spond.spond import Spond
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from spond import JSONDict
 
@@ -423,6 +424,49 @@ class TestEventMethods:
         with pytest.raises(ValueError, match="403"):
             await s.update_member(group_id="GID1", member={"id": "M1"})
         await s.clientsession.close()
+
+
+class TestEventDateFilters:
+    @pytest.fixture
+    def oslo_time(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Europe/Oslo")
+            time.tzset()
+            yield
+        time.tzset()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("oslo_time")
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (datetime(2026, 11, 16, 15, 30, tzinfo=UTC), "2026-11-16T15:30:00.000Z"),
+            (
+                datetime(2026, 11, 16, 1, tzinfo=timezone(timedelta(hours=5))),
+                "2026-11-15T20:00:00.000Z",
+            ),
+            (datetime(2026, 11, 16, 15, 30), "2026-11-16T14:30:00.000Z"),
+            (datetime(2026, 7, 16, 15, 30), "2026-07-16T13:30:00.000Z"),
+            (date(2026, 11, 16), "2026-11-15T23:00:00.000Z"),
+        ],
+    )
+    async def test_get_events__sends_the_exact_time(
+        self, value: date, expected: str, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=mock_token)
+        with patch("aiohttp.ClientSession.get") as mock_get:
+            response = mock_get.return_value.__aenter__.return_value
+            response.json = AsyncMock(return_value=[])
+            await s.get_events(
+                min_start=value, max_start=value, min_end=value, max_end=value
+            )
+        await s.clientsession.close()
+
+        params = mock_get.call_args.kwargs["params"]
+        assert params["minStartTimestamp"] == expected
+        assert params["maxStartTimestamp"] == expected
+        assert params["minEndTimestamp"] == expected
+        assert params["maxEndTimestamp"] == expected
 
 
 class TestGroupMethods:
