@@ -31,6 +31,7 @@ from typing import (
     Literal,
     NamedTuple,
     ParamSpec,
+    Self,
     TypeVar,
 )
 from urllib.parse import quote
@@ -125,6 +126,19 @@ class _SpondBase(ABC):
         self._login_lockout: LoginAttemptsExceeded | None = None
         self._refused_login: str | None = None
         self._login_task: asyncio.Task[None] | None = None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """Stop a login that is still running, and close the session."""
+        if self._login_task is not None:
+            self._login_task.cancel()
+        try:
+            if self._login_task is not None:
+                await asyncio.wait([self._login_task])
+        finally:
+            await self.clientsession.close()
 
     @property
     def auth_headers(self) -> dict[str, str]:
