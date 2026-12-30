@@ -146,6 +146,17 @@ class _SpondBase(ABC):
                 raise ValueError(f"{part!r} is not a valid id.")
         return self.api_url + "/".join(quote(part, safe="") for part in parts)
 
+    async def _log_in_if_needed(self) -> None:
+        """Log in, unless the client has a token.
+
+        If Spond has refused the login, this raises the same error again without
+        a new attempt, since too many attempts lock the account. Call `login()`
+        to try again. After other failures, the next request logs in.
+        """
+        if not self.token:
+            self._raise_if_login_refused()
+            await self.login()
+
     @asynccontextmanager
     async def _request(
         self,
@@ -158,10 +169,6 @@ class _SpondBase(ABC):
     ) -> AsyncIterator[aiohttp.ClientResponse]:
         """Send a request, and log in first if needed.
 
-        If Spond has refused the login, this raises the same error again without
-        a new attempt, since too many attempts lock the account. Call `login()`
-        to try again. After other failures, the next request logs in.
-
         The headers are `auth_headers` and any `extra_headers`. Use `headers` for
         other servers, which must not get the access token.
 
@@ -170,9 +177,7 @@ class _SpondBase(ABC):
         SpondAPIError
             Raised when the request to the API fails.
         """
-        if not self.token:
-            self._raise_if_login_refused()
-            await self.login()
+        await self._log_in_if_needed()
         if headers is None:
             headers = {**self.auth_headers, **(extra_headers or {})}
         send = getattr(self.clientsession, method)
