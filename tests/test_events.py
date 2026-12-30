@@ -18,7 +18,7 @@ from spond.media import Attachment
 from .conftest import FakeResponse
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from spond import JSONDict
     from spond.spond import Spond
@@ -488,6 +488,19 @@ async def test_copies_made_during_a_save_can_be_saved(
 
     assert deep_copy.description == "Copy"
     assert unpickled.description == "Pickled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make_copy", [copy.copy, copy.deepcopy, Event.model_copy])
+async def test_copy_does_not_wait_for_the_original(
+    make_copy: Callable[[Event], Event], spond_event: SlowSpondEvent, event: Event
+) -> None:
+    async with event._lock:
+        duplicate = make_copy(event)
+        await asyncio.wait_for(duplicate.update(heading="Copy"), timeout=1)
+
+    assert duplicate.heading == "Copy"
+    assert event.heading == "Training"
 
 
 def test_pickle_leaves_out_the_client(event: Event) -> None:

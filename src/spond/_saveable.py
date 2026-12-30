@@ -68,6 +68,12 @@ class SaveableModel(ConnectedModel):
         self._saved = self._contents()
         return super()._connect(client)
 
+    def __copy__(self) -> Self:
+        """Return a copy with its own lock."""
+        duplicate = super().__copy__()
+        duplicate._lock = asyncio.Lock()
+        return duplicate
+
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
         """Return a copy with its own lock."""
         memo = memo if memo is not None else {}
