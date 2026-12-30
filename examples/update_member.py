@@ -32,8 +32,7 @@ def find_field_id(group: JSONDict, field_name: str) -> str | None:
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
-    try:
+    async with spond.Spond(username=username, password=password) as s:
         group = await s.get_group(group_id)
         member = find_member(group, FIRST_NAME)
         field_id = find_field_id(group, FIELD_NAME)
@@ -46,8 +45,6 @@ async def main() -> None:
             member["fields"][field_id] = NEW_VALUE
             await s.update_member(group_id, member)
             print(f"Updated {member['firstName']} {member['lastName']}")
-    finally:
-        await s.clientsession.close()
 
 
 asyncio.run(main())
