@@ -469,6 +469,7 @@ class _SpondBase(ABC):
         if not _is_lockout(result):
             return
         self._challenge = None
+        self._refused_login = None
         self._login_lockout = LoginAttemptsExceeded(_safe_diagnostics(result))
         raise self._login_lockout
 

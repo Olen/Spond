@@ -2795,6 +2795,25 @@ class TestAuthenticationDecoratorSession:
         mock_post.assert_called_once()
 
     @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__lockout_replaces_a_refused_login(
+        self, mock_post: MagicMock
+    ) -> None:
+        mock_post.side_effect = [
+            _json_cm({"message": "Wrong password"}),
+            _json_cm({"errorKey": "outOfLoginAttempts"}),
+        ]
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, refresh_token=REFRESH_TOKEN)
+
+        with pytest.raises(AuthenticationError, match="Wrong password"):
+            await s.get_groups()
+        with pytest.raises(LoginAttemptsExceeded):
+            await s.refresh_access_token()
+        with pytest.raises(LoginAttemptsExceeded):
+            await s.get_groups()
+        await s.clientsession.close()
+
+    @pytest.mark.asyncio
     async def test_login_requests_do_not_follow_redirects(self) -> None:
         with patch("aiohttp.ClientSession.post") as mock_post:
             mock_post.side_effect = lambda *_args, **_kwargs: _json_cm(LOGIN_SUCCESS)
