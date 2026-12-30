@@ -102,6 +102,10 @@ After a login or a refresh, the tokens are in `s.token` and `s.refresh_token`. S
 
 A token is not renewed by itself. When it has expired, requests raise `SpondAPIError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
 
+### Failed logins
+
+If Spond refuses the login, for example because of a wrong password, you get an `AuthenticationError`. Later calls raise the same error without trying again, since too many attempts lock the account. Call `login()` to try again.
+
 ## Key methods
 
 ### get_groups()
