@@ -111,7 +111,9 @@ Get details of all your group memberships and all members of those groups.
 ### get_events([group_id, subgroup_id, include_scheduled, max_end, min_end, max_start, min_start, max_events])
 
 Get details of events, limited to 100 by default.
-Optional parameters allow filtering by start and end datetimes, group and subgroup; more events to be returned; inclusion of 'scheduled' events.
+Optional parameters allow filtering by start and end dates, group and subgroup; more events to be returned; inclusion of 'scheduled' events.
+
+The start and end filters only use the date, which means midnight UTC at the start of that day. The time is ignored, so `min_start=datetime.now()` also finds events from earlier today.
 
 ### get_person()
 Get a member's details.
