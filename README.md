@@ -6,7 +6,7 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 > [!WARNING]
 > **Version 2 is out as a beta, and it breaks code written for version 1.** Groups, events and other results are objects instead of dictionaries, so `event["heading"]` becomes `event.heading`.
 >
-> - **Try it:** `pip install spond==2.0.0b1`
+> - **Try it:** `pip install spond==2.0.0b2`
 > - **[What version 2 can do](https://github.com/Olen/Spond/blob/v2/README.md)**
 > - **[How to move from version 1](https://github.com/Olen/Spond/blob/v2/MIGRATION.md)**
 >
