@@ -9,7 +9,7 @@ events, posts, and chats. For the separate Spond Club finance API, see
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time
+from datetime import UTC
 from typing import TYPE_CHECKING, ClassVar
 
 from . import (
@@ -22,7 +22,7 @@ from ._event_template import _EVENT_TEMPLATE
 from .base import _SpondBase
 
 if TYPE_CHECKING:
-    from datetime import date
+    from datetime import date, datetime
 
     from spond import TwoFactorCodeProvider
 
@@ -78,6 +78,7 @@ class Spond(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
+    _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
     _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
 
     def __init__(
@@ -664,9 +665,11 @@ class Spond(_SpondBase):
         and by visibility (scheduled, hidden). The full response is cached on
         `self.events`.
 
-        A `datetime` without a time zone is taken as local time, and a `date`
-        as the start of that day in local time. If an event has a meetup time,
-        Spond uses that as the start of the event.
+        The start and end filters only use the date, and ignore the time and
+        the time zone. The date means midnight UTC at the start of that day, so
+        `min_start=datetime.now()` also finds events from earlier today, and
+        `max_start=datetime.now()` finds none from later than midnight. If an
+        event has a meetup time, Spond uses that as the start of the event.
 
         Parameters
         ----------
@@ -686,19 +689,19 @@ class Spond(_SpondBase):
             Uses `includeHidden` API parameter.
             'includeHidden' filter is only available inside a group.
         max_end : datetime or date, optional
-            Only include events which end before or at this datetime.
+            Only include events which end before or at the start of this date.
             Uses `maxEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
         min_end : datetime or date, optional
-            Only include events which end after or at this datetime.
+            Only include events which end after or at the start of this date.
             Uses `minEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
         max_start : datetime or date, optional
-            Only include events which start before or at this datetime.
+            Only include events which start before or at the start of this date.
             Uses `maxStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
         min_start : datetime or date, optional
-            Only include events which start after or at this datetime.
+            Only include events which start after or at the start of this date.
             Uses `minStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
         max_events : int, optional
@@ -723,13 +726,13 @@ class Spond(_SpondBase):
             "scheduled": str(include_scheduled),
         }
         if max_end:
-            params["maxEndTimestamp"] = self._to_filter_timestamp(max_end)
+            params["maxEndTimestamp"] = max_end.strftime(self._DT_FORMAT)
         if max_start:
-            params["maxStartTimestamp"] = self._to_filter_timestamp(max_start)
+            params["maxStartTimestamp"] = max_start.strftime(self._DT_FORMAT)
         if min_end:
-            params["minEndTimestamp"] = self._to_filter_timestamp(min_end)
+            params["minEndTimestamp"] = min_end.strftime(self._DT_FORMAT)
         if min_start:
-            params["minStartTimestamp"] = self._to_filter_timestamp(min_start)
+            params["minStartTimestamp"] = min_start.strftime(self._DT_FORMAT)
         if group_id:
             params["groupId"] = group_id
         if subgroup_id:
@@ -886,16 +889,6 @@ class Spond(_SpondBase):
             data["endTimestamp"] = self._to_api_timestamp(end)
 
         return await self._post_authenticated(f"{self.api_url}sponds", data)
-
-    @classmethod
-    def _to_filter_timestamp(cls, value: datetime | date) -> str:
-        """Format a filter from `get_events()` as a UTC timestamp for the API.
-
-        Values without a time zone are taken as local time.
-        """
-        if not isinstance(value, datetime):
-            value = datetime.combine(value, time.min)
-        return cls._to_api_timestamp(value)
 
     @staticmethod
     def _to_api_timestamp(value: datetime) -> str:
