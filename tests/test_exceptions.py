@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import pickle
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -16,6 +18,13 @@ from spond import (
     SpondError,
     TwoFactorRequired,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+def pickle_round_trip(error: Exception) -> Exception:
+    return pickle.loads(pickle.dumps(error))
 
 
 @pytest.mark.parametrize(
@@ -44,10 +53,10 @@ def test_api_error__message_without_body() -> None:
 
 
 def test_api_error__survives_pickling() -> None:
-    copy = pickle.loads(pickle.dumps(SpondAPIError(403, "No access")))
+    copied = pickle.loads(pickle.dumps(SpondAPIError(403, "No access")))
 
-    assert copy.status == 403
-    assert copy.body == "No access"
+    assert copied.status == 403
+    assert copied.body == "No access"
 
 
 def test_not_found__still_caught_as_key_error() -> None:
@@ -57,3 +66,30 @@ def test_not_found__still_caught_as_key_error() -> None:
 
 def test_not_found__message_has_no_extra_quotes() -> None:
     assert str(EventNotFoundError("No event.")) == "No event."
+
+
+@pytest.mark.parametrize("copy_error", [copy.copy, copy.deepcopy, pickle_round_trip])
+def test_two_factor_required__can_be_copied(copy_error: Callable) -> None:
+    error = TwoFactorRequired("TOKEN", "+47 *** 12", "sms")
+
+    copied = copy_error(error)
+
+    assert copied.as_dict() == error.as_dict()
+    assert str(copied) == str(error)
+
+
+@pytest.mark.parametrize("copy_error", [copy.copy, copy.deepcopy, pickle_round_trip])
+def test_login_attempts_exceeded__can_be_copied(copy_error: Callable) -> None:
+    error = LoginAttemptsExceeded({"message": "Try again later"})
+
+    copied = copy_error(error)
+
+    assert copied.details == {"message": "Try again later"}
+    assert str(copied) == str(error)
+
+
+def test_two_factor_required__does_not_show_the_token() -> None:
+    error = TwoFactorRequired("SECRET_TOKEN", "+47 *** 12", "sms")
+
+    assert "SECRET_TOKEN" not in repr(error)
+    assert "SECRET_TOKEN" not in str(error)

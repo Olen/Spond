@@ -52,7 +52,7 @@ asyncio.run(main())
 
 ## Logging in
 
-The first request logs in for you. If the login is refused, you get an `AuthenticationError`. Don't keep trying, since too many attempts lock the account. This raises `LoginAttemptsExceeded`.
+The first request logs in for you. If the login is refused, you get an `AuthenticationError`. Later requests raise the same error without trying again, since too many attempts lock the account. Call `login()` to try again. A locked account raises `LoginAttemptsExceeded`.
 
 ### SMS codes
 
@@ -169,7 +169,7 @@ All the arguments to `get_events()` are optional:
 | Argument | |
 |---|---|
 | `group_uid`, `subgroup_uid` | Only events in this group or subgroup |
-| `min_start`, `max_start` | Only events that start after or before this time |
+| `min_start`, `max_start` | Only events that start after or before this time. Spond counts from the meetup time, if there is one |
 | `min_end`, `max_end` | Only events that end after or before this time |
 | `include_scheduled` | Also events where the invitations are not sent yet |
 | `include_hidden` | Also hidden events. Needs `group_uid` |

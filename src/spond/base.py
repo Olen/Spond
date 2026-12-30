@@ -9,6 +9,7 @@ Password login is a single `POST auth2/login`. When the account uses SMS
 two-factor authentication the response is a challenge, not an access token;
 `login_2fa()` finishes it. The client does not post the password again on
 its own, because each password login sends a new SMS and can lock the account.
+For the same reason, requests do not try a refused login again.
 
 Not intended to be instantiated directly — use a subclass.
 """
@@ -21,7 +22,8 @@ import json
 from abc import ABC
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, ClassVar, Literal, Self
+from http import HTTPStatus
+from typing import Any, ClassVar, Literal, NamedTuple, Self
 from urllib.parse import quote
 
 import aiohttp
@@ -40,8 +42,14 @@ from spond import (
 # challenge tokens and `phoneNumber`) is dropped to avoid leaking
 # sensitive data into application logs.
 _SAFE_LOGIN_ERROR_FIELDS = ("error", "errorKey", "errorCode", "message")
-_LOCKOUT_ERROR_KEY = "outOfLoginAttempts"
-_LOCKOUT_ERROR_CODE = 1002
+
+
+class _Challenge(NamedTuple):
+    """An SMS challenge that is waiting for its code."""
+
+    token: str
+    phone_number: str
+    channel: str
 
 
 class _SpondBase(ABC):
@@ -100,10 +108,9 @@ class _SpondBase(ABC):
         self.refresh_token: str | None = refresh_token or None
         self.refresh_token_expiration: str | None = None
         self.two_factor_code = two_factor_code
-        self._challenge_token: str | None = None
-        self._challenge_phone: str | None = None
-        self._challenge_channel: str | None = None
+        self._challenge: _Challenge | None = None
         self._login_lockout: LoginAttemptsExceeded | None = None
+        self._refused_login: str | None = None
         self._login_task: asyncio.Task[None] | None = None
 
     async def __aenter__(self) -> Self:
@@ -151,6 +158,10 @@ class _SpondBase(ABC):
     ) -> AsyncIterator[aiohttp.ClientResponse]:
         """Send a request, and log in first if needed.
 
+        If Spond has refused the login, this raises the same error again without
+        a new attempt, since too many attempts lock the account. Call `login()`
+        to try again. After other failures, the next request logs in.
+
         The headers are `auth_headers` and any `extra_headers`. Use `headers` for
         other servers, which must not get the access token.
 
@@ -160,6 +171,7 @@ class _SpondBase(ABC):
             Raised when the request to the API fails.
         """
         if not self.token:
+            self._raise_if_login_refused()
             await self.login()
         if headers is None:
             headers = {**self.auth_headers, **(extra_headers or {})}
@@ -186,11 +198,15 @@ class _SpondBase(ABC):
         challenge; if `two_factor_code` is set, the code it returns is
         submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is raised.
 
-        This method does not retry. A second call while a challenge is
-        pending (including one restored with `resume_challenge()`), or after
-        `outOfLoginAttempts`, raises again without contacting the login
-        endpoint. Create a new client to start over, for example when the
-        challenge has expired. Concurrent calls share a single login attempt.
+        This method does not retry. After a refused login, such as a wrong
+        password, requests raise the same error until this method is called
+        again.
+
+        A second call while a challenge is pending (including one restored with
+        `resume_challenge()`), or after `outOfLoginAttempts`, raises again
+        without contacting the login endpoint. Create a new client to start
+        over, for example when the challenge has expired. Concurrent calls
+        share a single login attempt.
 
         Raises
         ------
@@ -219,16 +235,20 @@ class _SpondBase(ABC):
     async def _login(self) -> None:
         """Perform the login that concurrent `login()` calls share."""
         self._raise_if_login_blocked()
-        pending = self._pending_challenge()
-        if pending is not None:
-            await self._finish_pending_challenge(pending)
+        if self._challenge is not None:
+            await self._finish_challenge(self._challenge)
             return
 
+        self._refused_login = None
         url = f"{self.api_url}{self._LOGIN_PATH}"
         result = await self._post_json(
             url, {"email": self.username, "password": self.password}
         )
-        await self._accept_auth_result(result, complete_challenge=True)
+        try:
+            await self._accept_auth_result(result, complete_challenge=True)
+        except AuthenticationError as error:
+            self._refused_login = str(error)
+            raise
 
     async def login_2fa(self, code: str) -> None:
         """Submit the SMS code for the challenge started by `login()`.
@@ -256,6 +276,8 @@ class _SpondBase(ABC):
             The account is locked.
         TwoFactorRequired
             The verify response is itself a new SMS challenge.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if not isinstance(code, str):
@@ -268,7 +290,7 @@ class _SpondBase(ABC):
                 "SMS verification code is empty. The current challenge was "
                 "kept; call login_2fa() again with the code."
             )
-        if not self._challenge_token or not self._challenge_phone:
+        if self._challenge is None:
             raise AuthenticationError(
                 "No SMS verification in progress. Call login(), or restore a "
                 "saved challenge with resume_challenge(), before login_2fa()."
@@ -278,9 +300,9 @@ class _SpondBase(ABC):
         result = await self._post_json(
             url,
             {
-                "token": self._challenge_token,
+                "token": self._challenge.token,
                 "code": code.strip(),
-                "phoneNumber": self._challenge_phone,
+                "phoneNumber": self._challenge.phone_number,
             },
         )
         # complete_challenge is false so a renewed challenge is reported
@@ -297,33 +319,37 @@ class _SpondBase(ABC):
         Raises
         ------
         AuthenticationError
-            No challenge is pending, or the resend request failed.
+            No challenge is pending, or Spond refused to send a new code.
         LoginAttemptsExceeded
             The account is locked.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
-        if not self._challenge_token:
+        if self._challenge is None:
             raise AuthenticationError(
                 "No SMS verification in progress. Call login(), or restore a "
                 "saved challenge with resume_challenge(), before resend_2fa()."
             )
 
         url = f"{self.api_url}auth2/2fa/resend"
-        sent_token = self._challenge_token
-        async with self.clientsession.post(url, json={"token": sent_token}) as r:
+        sent_token = self._challenge.token
+        async with self.clientsession.post(
+            url, json={"token": sent_token}, allow_redirects=False
+        ) as r:
             status = r.status
             succeeded = r.ok
-            result = await _read_json_object(r)
+            result = await self._read_login_response(r)
         self._raise_if_lockout_response(result)
         if not succeeded:
             raise AuthenticationError(
                 f"Resend failed with status {status}. {_diagnostic_text(result)}"
             )
-        if _is_auth_error(result) and not _is_sms_challenge(result):
+        if _is_auth_error(result) and _challenge_from(result) is None:
             raise AuthenticationError(f"Resend failed. {_diagnostic_text(result)}")
         # The challenge may have been completed or replaced while waiting.
-        if self._challenge_token == sent_token:
-            self._apply_challenge_update(result)
+        if self._challenge is not None and self._challenge.token == sent_token:
+            self._challenge = _updated_challenge(self._challenge, result)
 
     async def refresh_access_token(self) -> None:
         """Exchange `self.refresh_token` for a new access token.
@@ -342,6 +368,8 @@ class _SpondBase(ABC):
             No refresh token is stored, or the response has no access token.
         LoginAttemptsExceeded
             The account is locked.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if not self.refresh_token:
@@ -378,14 +406,15 @@ class _SpondBase(ABC):
         ValueError
             `token`, `phone_number`, or `channel` is missing or blank.
         """
-        (
-            self._challenge_token,
-            self._challenge_phone,
-            self._challenge_channel,
-        ) = _validated_challenge(token, phone_number, channel)
+        challenge = _Challenge(token, phone_number, channel)
+        for name, value in challenge._asdict().items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"challenge {name} must be a non-empty string.")
+        self._challenge = challenge
 
-    async def _finish_pending_challenge(self, pending: TwoFactorRequired) -> None:
-        """Complete or re-raise a challenge without posting the password."""
+    async def _finish_challenge(self, challenge: _Challenge) -> None:
+        """Submit the code from `two_factor_code`, or raise when it is not set."""
+        pending = TwoFactorRequired(*challenge)
         if self.two_factor_code is None:
             raise pending
         code = self.two_factor_code(pending)
@@ -400,22 +429,20 @@ class _SpondBase(ABC):
         self._raise_if_lockout_response(result)
         if self._access_token_from(result) is not None:
             self._store_tokens(result)
-            self._clear_challenge()
+            self._challenge = None
             return
-        if _is_sms_challenge(result):
+        challenge = _challenge_from(result)
+        if challenge is not None:
             if not self._SUPPORTS_SMS_2FA:
                 raise AuthenticationError(
                     "This account uses SMS two-factor authentication, which is "
                     f"not supported by {type(self).__name__}."
                 )
-            self._store_challenge(result)
-            pending = self._pending_challenge()
-            if pending is None:  # pragma: no cover - store and pending share a check
-                raise AuthenticationError("Login failed. SMS challenge was incomplete.")
+            self._challenge = challenge
             if complete_challenge:
-                await self._finish_pending_challenge(pending)
+                await self._finish_challenge(challenge)
                 return
-            raise pending
+            raise TwoFactorRequired(*challenge)
         # Raises AuthenticationError. A pending challenge is left untouched
         # so a rejected SMS code can be submitted again.
         self._extract_access_token(result)
@@ -425,54 +452,28 @@ class _SpondBase(ABC):
         if self._login_lockout is not None:
             raise LoginAttemptsExceeded(self._login_lockout.details)
 
+    def _raise_if_login_refused(self) -> None:
+        """Raise a refused login again, without calling the network.
+
+        `login()` handles a pending SMS challenge and a lockout itself.
+        """
+        if self._challenge is not None or self._login_lockout is not None:
+            return
+        if self._refused_login is not None:
+            raise AuthenticationError(self._refused_login)
+
     def _raise_if_lockout_response(self, result: dict) -> None:
         """Record and raise when the body is Spond's login lockout."""
         if not _is_lockout(result):
             return
-        self._clear_challenge()
+        self._challenge = None
         self._login_lockout = LoginAttemptsExceeded(_safe_diagnostics(result))
         raise self._login_lockout
-
-    def _pending_challenge(self) -> TwoFactorRequired | None:
-        """Return the in-progress SMS challenge, if `login()` started one."""
-        if not self._challenge_token or not self._challenge_phone:
-            return None
-        return TwoFactorRequired(
-            token=self._challenge_token,
-            phone_number=self._challenge_phone,
-            channel=self._challenge_channel or "sms",
-        )
-
-    def _store_challenge(self, result: dict) -> None:
-        """Remember the challenge fields required by verify and resend."""
-        self._challenge_token = result["token"]
-        self._challenge_phone = result["phoneNumber"]
-        self._challenge_channel = result["channel"]
-
-    def _clear_challenge(self) -> None:
-        """Drop the challenge after a successful login or a lockout."""
-        self._challenge_token = None
-        self._challenge_phone = None
-        self._challenge_channel = None
-
-    def _apply_challenge_update(self, result: dict) -> None:
-        """Keep the current challenge, overlaying any new fields from resend."""
-        if _is_sms_challenge(result):
-            self._store_challenge(result)
-            return
-        token = result.get("token")
-        if isinstance(token, str) and token:
-            self._challenge_token = token
-        phone = result.get("phoneNumber")
-        if isinstance(phone, str) and phone:
-            self._challenge_phone = phone
-        channel = result.get("channel")
-        if isinstance(channel, str) and channel:
-            self._challenge_channel = channel
 
     def _store_tokens(self, result: dict) -> None:
         """Save the bearer token and, when present, the refresh token."""
         self.token = self._extract_access_token(result)
+        self._refused_login = None
         access = result.get("accessToken")
         expiration = access.get("expiration") if isinstance(access, dict) else None
         self.token_expiration = expiration if isinstance(expiration, str) else None
@@ -489,15 +490,31 @@ class _SpondBase(ABC):
 
     async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON and return the object body, or ``{}`` when there is none."""
-        async with self.clientsession.post(url, json=payload) as response:
-            # The body is left out of the errors, as it may contain tokens.
-            if not response.ok and response.status >= 500:
-                raise SpondAPIError(response.status)
-            result = await _read_json_object(response)
-            # Spond explains a refused login in the body.
-            if not response.ok and not result:
-                raise SpondAPIError(response.status)
+        async with self.clientsession.post(
+            url, json=payload, allow_redirects=False
+        ) as response:
+            return await self._read_login_response(response)
+
+    @staticmethod
+    async def _read_login_response(response: aiohttp.ClientResponse) -> dict:
+        """Return the object body of a login response, also of a refused login.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed, and the body does not explain why.
+        """
+        # The body is left out of the errors, as it may contain tokens.
+        # Redirects are refused, as they could send the password elsewhere.
+        if response.status >= 500 or 300 <= response.status < 400:
+            raise SpondAPIError(response.status)
+        result = await _read_json_object(response)
+        if response.ok or _is_lockout(result):
             return result
+        # Spond explains a refused login in the body.
+        if not result or response.status == HTTPStatus.TOO_MANY_REQUESTS:
+            raise SpondAPIError(response.status)
+        return result
 
     @staticmethod
     def _access_token_from(login_result: JSONDict) -> str | None:
@@ -542,47 +559,44 @@ class _SpondBase(ABC):
         raise AuthenticationError(f"Login failed. {_diagnostic_text(login_result)}")
 
 
-def _validated_challenge(
-    token: str, phone_number: str, channel: str
-) -> tuple[str, str, str]:
-    """Return a challenge triple, or raise ValueError if a part is unusable.
-
-    Values are kept as given when they contain non-whitespace characters.
-    They are not stripped, so a token is passed back to Spond unchanged.
-    """
-    if not isinstance(token, str) or not token.strip():
-        raise ValueError("challenge token must be a non-empty string.")
-    if not isinstance(phone_number, str) or not phone_number.strip():
-        raise ValueError("challenge phone_number must be a non-empty string.")
-    if not isinstance(channel, str) or not channel.strip():
-        raise ValueError("challenge channel must be a non-empty string.")
-    return token, phone_number, channel
+def _non_empty_string(result: dict, key: str) -> str | None:
+    """Return `result[key]` if it is a string with content, or None."""
+    value = result.get(key)
+    if isinstance(value, str) and value:
+        return value
+    return None
 
 
-def _is_sms_challenge(result: dict) -> bool:
-    """True for the web client's SMS challenge body, with no access token."""
-    token = result.get("token")
-    phone = result.get("phoneNumber")
-    channel = result.get("channel")
-    return (
-        isinstance(token, str)
-        and bool(token)
-        and isinstance(phone, str)
-        and bool(phone)
-        and isinstance(channel, str)
-        and channel.lower() == "sms"
+def _challenge_from(result: dict) -> _Challenge | None:
+    """Return the SMS challenge in a login response, or None if it has none."""
+    token = _non_empty_string(result, "token")
+    phone_number = _non_empty_string(result, "phoneNumber")
+    channel = _non_empty_string(result, "channel")
+    if token is None or phone_number is None or channel is None:
+        return None
+    if channel.lower() != "sms":
+        return None
+    return _Challenge(token, phone_number, channel)
+
+
+def _updated_challenge(challenge: _Challenge, result: dict) -> _Challenge:
+    """Return `challenge` with any new values from a resend response."""
+    return _Challenge(
+        token=_non_empty_string(result, "token") or challenge.token,
+        phone_number=_non_empty_string(result, "phoneNumber") or challenge.phone_number,
+        channel=_non_empty_string(result, "channel") or challenge.channel,
     )
 
 
 def _is_lockout(result: dict) -> bool:
     """True when Spond reports `outOfLoginAttempts` / code 1002."""
-    if result.get("errorKey") == _LOCKOUT_ERROR_KEY:
+    if result.get("errorKey") == LoginAttemptsExceeded.error_key:
         return True
-    for key in ("errorCode", "code"):
-        value = result.get(key)
-        if value == _LOCKOUT_ERROR_CODE or value == str(_LOCKOUT_ERROR_CODE):
-            return True
-    return False
+    lockout_codes = (
+        LoginAttemptsExceeded.error_code,
+        str(LoginAttemptsExceeded.error_code),
+    )
+    return any(result.get(key) in lockout_codes for key in ("errorCode", "code"))
 
 
 def _is_auth_error(result: dict) -> bool:
@@ -610,15 +624,11 @@ def _diagnostic_text(result: dict) -> dict[str, Any] | str:
 
 
 async def _read_json_object(response: aiohttp.ClientResponse) -> dict:
-    """Parse a JSON object body. An empty body is an empty dict."""
+    """Parse a JSON object body. Any other body is an empty dict."""
     try:
         parsed = await response.json(content_type=None)
     except (aiohttp.ContentTypeError, json.JSONDecodeError):
         return {}
-    if parsed is None:
-        return {}
-    if not isinstance(parsed, dict):
-        raise AuthenticationError(
-            "Login failed. (no recognised diagnostic fields in response)"
-        )
-    return parsed
+    if isinstance(parsed, dict):
+        return parsed
+    return {}

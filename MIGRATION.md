@@ -211,7 +211,7 @@ events = await s.get_events(min_start=today)
 
 ## 6. Check how you handle errors
 
-Code that catches `ValueError`, `KeyError` or `AuthenticationError` still works. The new types make it easier to tell them apart:
+Code that catches `ValueError`, `KeyError` or `AuthenticationError` still works. The new types make it easier to tell them apart. They are also in version 1.3:
 
 | Version 1 | Version 2 |
 |---|---|
@@ -237,9 +237,10 @@ Version 1.3 also changed how some things work, and version 2 has the same change
 - **Failed requests raise an error.** In 1.2, some methods returned a dictionary with the error instead, or something that looked like a normal result.
 - **`get_event()` always fetches the event from Spond**, and finds all events you have access to.
 - **A failed login doesn't close the session.** `async with` takes care of it.
+- **A refused login is not tried again by every call.** Call `login()` to try again.
 - **`SpondClub.get_transactions()` returns only the payments from that call**, and not also those from earlier calls.
 
-The [changelog](https://github.com/Olen/Spond/blob/v2/CHANGELOG.md) has the full list, under 1.3.0b1.
+The [changelog](https://github.com/Olen/Spond/blob/v2/CHANGELOG.md) has the full list, under 1.3.0b1 and 1.3.0b2.
 
 ## Something missing?
 

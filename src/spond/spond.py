@@ -520,7 +520,8 @@ class Spond(_SpondBase):
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
-        and by visibility (scheduled, hidden). Times must be timezone-aware. The
+        and by visibility (scheduled, hidden). Times must be timezone-aware. If an
+        event has a meetup time, Spond uses that as the start of the event. The
         result is cached on `self.events`.
 
         Parameters

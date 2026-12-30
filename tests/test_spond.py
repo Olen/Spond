@@ -29,14 +29,12 @@ from spond.post import Post
 from spond.profile import Profile
 from spond.spond import Spond
 
+from .conftest import MOCK_PASSWORD, MOCK_TOKEN, MOCK_USERNAME, fake_response
+
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from spond import JSONDict
-
-
-MOCK_USERNAME, MOCK_PASSWORD = "MOCK_USERNAME", "MOCK_PASSWORD"
-MOCK_TOKEN = "MOCK_TOKEN"
 
 
 @pytest.fixture
@@ -823,7 +821,7 @@ class TestClubTransactions:
 
         def get_page(url: str, headers: dict, params: dict | None) -> MagicMock:
             skip = params["skip"] if params else 0
-            return _json_cm(self.CLUB_TRANSACTIONS[skip : skip + 25])
+            return fake_response(self.CLUB_TRANSACTIONS[skip : skip + 25])
 
         monkeypatch.setattr(
             "aiohttp.ClientSession.get", MagicMock(side_effect=get_page)
@@ -902,42 +900,39 @@ class TestLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__happy_path(self, mock_post: MagicMock) -> None:
+    async def test_login__happy_path(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
         mock_response = {
             "accessToken": {"token": "ABC", "expiration": "2026-05-14T12:00:00Z"},
             "refreshToken": {"token": "REF", "expiration": "2026-08-11T12:00:00Z"},
             "passwordToken": {"token": "PWD", "expiration": "2026-05-13T13:00:00Z"},
         }
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=mock_response
-        )
+        mock_post.return_value = fake_response(mock_response)
 
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        await s.login()
-        await s.clientsession.close()
+        await new_client.login()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/auth2/login",
             json={"email": MOCK_USERNAME, "password": MOCK_PASSWORD},
+            allow_redirects=False,
         )
-        assert s.token == "ABC"
-        assert s.token_expiration == "2026-05-14T12:00:00Z"
-        assert s.refresh_token == "REF"
-        assert s.refresh_token_expiration == "2026-08-11T12:00:00Z"
+        assert new_client.token == "ABC"
+        assert new_client.token_expiration == "2026-05-14T12:00:00Z"
+        assert new_client.refresh_token == "REF"
+        assert new_client.refresh_token_expiration == "2026-08-11T12:00:00Z"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__error_response_raises(self, mock_post: MagicMock) -> None:
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"error": "Invalid credentials"}
-        )
+    async def test_login__error_response_raises(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
+        mock_post.return_value = fake_response({"error": "Invalid credentials"})
 
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(AuthenticationError):
-            await s.login()
+            await new_client.login()
 
-        await s.clientsession.close()
-        assert s.token is None
+        assert new_client.token is None
 
 
 class TestClubLogin:
@@ -945,46 +940,43 @@ class TestClubLogin:
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_login__happy_path(self, mock_post: MagicMock) -> None:
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"loginToken": "CLUB"}
-        )
+    async def test_login__happy_path(
+        self, mock_post: MagicMock, new_club_client: SpondClub
+    ) -> None:
+        mock_post.return_value = fake_response({"loginToken": "CLUB"})
 
-        sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
-        await sc.login()
-        await sc.clientsession.close()
+        await new_club_client.login()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/club/v1/login",
             json={"email": MOCK_USERNAME, "password": MOCK_PASSWORD},
+            allow_redirects=False,
         )
-        assert sc.token == "CLUB"
+        assert new_club_client.token == "CLUB"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__sms_challenge_is_not_supported(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_club_client: SpondClub
     ) -> None:
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE)]
-        sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [fake_response(SMS_CHALLENGE)]
 
         with pytest.raises(AuthenticationError, match="not supported by SpondClub"):
-            await sc.login()
-        await sc.clientsession.close()
+            await new_club_client.login()
 
     @pytest.mark.asyncio
-    async def test_sms_and_refresh_methods_are_not_supported(self) -> None:
-        sc = SpondClub(MOCK_USERNAME, MOCK_PASSWORD)
+    async def test_sms_and_refresh_methods_are_not_supported(
+        self, new_club_client: SpondClub
+    ) -> None:
 
         with pytest.raises(NotImplementedError):
-            await sc.login_2fa("123456")
+            await new_club_client.login_2fa("123456")
         with pytest.raises(NotImplementedError):
-            await sc.resend_2fa()
+            await new_club_client.resend_2fa()
         with pytest.raises(NotImplementedError):
-            sc.resume_challenge("TOKEN", "****00")
+            new_club_client.resume_challenge("TOKEN", "****00")
         with pytest.raises(NotImplementedError):
-            await sc.refresh_access_token()
-        await sc.clientsession.close()
+            await new_club_client.refresh_access_token()
 
     @pytest.mark.parametrize(
         "login_result",
@@ -1031,18 +1023,6 @@ LOGIN_SUCCESS = {
 }
 
 
-def _json_cm(payload: JSONDict | list[JSONDict] | None) -> MagicMock:
-    """Build an async context manager whose `.json()` returns `payload`."""
-    response = MagicMock()
-    response.json = AsyncMock(return_value=payload)
-    response.status = 200
-    cm = MagicMock()
-    cm.response = response
-    cm.__aenter__ = AsyncMock(return_value=response)
-    cm.__aexit__ = AsyncMock(return_value=False)
-    return cm
-
-
 class TestSmsTwoFactor:
     """SMS 2FA: one password POST, then verify. Never a second login."""
 
@@ -1053,19 +1033,19 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__sms_challenge_raises_and_is_not_retried(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(SMS_CHALLENGE)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.return_value = fake_response(SMS_CHALLENGE)
 
         with pytest.raises(TwoFactorRequired) as first:
-            await s.login()
+            await new_client.login()
         with pytest.raises(TwoFactorRequired) as second:
-            await s.login()
+            await new_client.login()
 
         mock_post.assert_called_once_with(
             f"{API}auth2/login",
             json={"email": MOCK_USERNAME, "password": MOCK_PASSWORD},
+            allow_redirects=False,
         )
         for raised in (first.value, second.value):
             assert raised.token == CHALLENGE_TOKEN
@@ -1075,28 +1055,27 @@ class TestSmsTwoFactor:
             assert CHALLENGE_TOKEN not in message
             assert CHALLENGE_PHONE not in message
             assert "phoneNumber" not in message
-        assert s.token is None
+        assert new_client.token is None
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__challenge_without_sms_channel_stays_generic(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         """A body with `token` but no SMS channel is not a 2FA challenge.
 
         The token must still be dropped from the error message.
         """
-        mock_post.return_value = _json_cm(
+        mock_post.return_value = fake_response(
             {
                 "token": "LEAKED_CHALLENGE",
                 "phoneNumber": CHALLENGE_PHONE,
                 "errorKey": "twoFactorRequired",
             }
         )
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
         with pytest.raises(AuthenticationError) as exc_info:
-            await s.login()
+            await new_client.login()
 
         assert not isinstance(exc_info.value, TwoFactorRequired)
         message = str(exc_info.value)
@@ -1107,18 +1086,20 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login_2fa__submits_code_and_stores_tokens(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [
+            fake_response(SMS_CHALLENGE),
+            fake_response(LOGIN_SUCCESS),
+        ]
 
         with pytest.raises(TwoFactorRequired):
-            await s.login()
-        await s.login_2fa(" 123456 ")
+            await new_client.login()
+        await new_client.login_2fa(" 123456 ")
 
-        assert s.token == ACCESS_TOKEN
-        assert s.refresh_token == REFRESH_TOKEN
-        assert s._challenge_token is None
+        assert new_client.token == ACCESS_TOKEN
+        assert new_client.refresh_token == REFRESH_TOKEN
+        assert new_client._challenge is None
         verify = mock_post.call_args_list[1]
         assert verify.args[0] == f"{API}auth2/2fa/verify"
         assert verify.kwargs["json"] == {
@@ -1130,26 +1111,25 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login_2fa__rejected_code_keeps_challenge_for_retry(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         mock_post.side_effect = [
-            _json_cm(SMS_CHALLENGE),
-            _json_cm({"error": "Invalid code", "token": CHALLENGE_TOKEN}),
-            _json_cm(LOGIN_SUCCESS),
+            fake_response(SMS_CHALLENGE),
+            fake_response({"error": "Invalid code", "token": CHALLENGE_TOKEN}),
+            fake_response(LOGIN_SUCCESS),
         ]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
         with pytest.raises(TwoFactorRequired):
-            await s.login()
+            await new_client.login()
         with pytest.raises(AuthenticationError) as exc_info:
-            await s.login_2fa("000000")
+            await new_client.login_2fa("000000")
         assert not isinstance(exc_info.value, TwoFactorRequired)
         assert CHALLENGE_TOKEN not in str(exc_info.value)
         assert "Invalid code" in str(exc_info.value)
 
-        await s.login_2fa("123456")
+        await new_client.login_2fa("123456")
 
-        assert s.token == ACCESS_TOKEN
+        assert new_client.token == ACCESS_TOKEN
         assert [call.args[0] for call in mock_post.call_args_list] == [
             f"{API}auth2/login",
             f"{API}auth2/2fa/verify",
@@ -1160,33 +1140,31 @@ class TestSmsTwoFactor:
     @pytest.mark.parametrize("code", ["", "   ", None, 123456])
     @patch("aiohttp.ClientSession.post")
     async def test_login_2fa__blank_code_does_not_post(
-        self, mock_post: MagicMock, code: str
+        self, mock_post: MagicMock, code: str, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(SMS_CHALLENGE)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.return_value = fake_response(SMS_CHALLENGE)
         with pytest.raises(TwoFactorRequired):
-            await s.login()
+            await new_client.login()
 
         with pytest.raises(AuthenticationError, match="kept"):
-            await s.login_2fa(code)
+            await new_client.login_2fa(code)
 
         mock_post.assert_called_once()
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login_2fa__without_challenge_does_not_post(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(AuthenticationError, match="login\\(\\)"):
-            await s.login_2fa("123456")
+            await new_client.login_2fa("123456")
         mock_post.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__posts_challenge_token_and_updates_it(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         renewed = {
             "token": "CHALLENGE_TOKEN_2",
@@ -1194,16 +1172,15 @@ class TestSmsTwoFactor:
             "channel": "sms",
         }
         mock_post.side_effect = [
-            _json_cm(SMS_CHALLENGE),
-            _json_cm(renewed),
-            _json_cm(LOGIN_SUCCESS),
+            fake_response(SMS_CHALLENGE),
+            fake_response(renewed),
+            fake_response(LOGIN_SUCCESS),
         ]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(TwoFactorRequired):
-            await s.login()
+            await new_client.login()
 
-        await s.resend_2fa()
-        await s.login_2fa("123456")
+        await new_client.resend_2fa()
+        await new_client.login_2fa("123456")
 
         resend = mock_post.call_args_list[1]
         assert resend.args[0] == f"{API}auth2/2fa/resend"
@@ -1217,97 +1194,112 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__error_keeps_the_original_challenge(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         mock_post.side_effect = [
-            _json_cm(SMS_CHALLENGE),
-            _json_cm({"errorKey": "expired", "message": "challenge ended"}),
+            fake_response(SMS_CHALLENGE),
+            fake_response({"errorKey": "expired", "message": "challenge ended"}),
         ]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(TwoFactorRequired):
-            await s.login()
+            await new_client.login()
 
         with pytest.raises(AuthenticationError, match="expired") as exc_info:
-            await s.resend_2fa()
+            await new_client.resend_2fa()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
         assert CHALLENGE_TOKEN not in str(exc_info.value)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_resend_2fa__http_failure_raises(self, mock_post: MagicMock) -> None:
+    async def test_resend_2fa__http_failure_raises(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
         """An error page without a JSON body is not a successful resend."""
-        failure = _json_cm(None)
-        failure.__aenter__.return_value.ok = False
-        failure.__aenter__.return_value.status = 503
+        failure = fake_response(status=503)
         mock_post.side_effect = [failure]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
-        with pytest.raises(AuthenticationError, match="503"):
-            await s.resend_2fa()
-        await s.clientsession.close()
+        with pytest.raises(SpondAPIError, match="503"):
+            await new_client.resend_2fa()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__empty_body_is_accepted(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.side_effect = [_json_cm(None)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        mock_post.side_effect = [fake_response(None)]
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
-        await s.resend_2fa()
-        await s.clientsession.close()
+        await new_client.resend_2fa()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_resend_2fa__token_only_reply_keeps_the_phone_number(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
+        mock_post.side_effect = [
+            fake_response({"token": "CHALLENGE_TOKEN_2"}),
+            fake_response(LOGIN_SUCCESS),
+        ]
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+
+        await new_client.resend_2fa()
+        await new_client.login_2fa("123456")
+
+        assert mock_post.call_args.kwargs["json"] == {
+            "token": "CHALLENGE_TOKEN_2",
+            "code": "123456",
+            "phoneNumber": CHALLENGE_PHONE,
+        }
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__late_reply_does_not_restore_challenge(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         """The code may be verified before the reply to a resend arrives."""
         verified = asyncio.Event()
-        resend = _json_cm({**SMS_CHALLENGE, "token": "CHALLENGE_TOKEN_2"})
+        resend = fake_response({**SMS_CHALLENGE, "token": "CHALLENGE_TOKEN_2"})
 
         async def late_response() -> MagicMock:
             await verified.wait()
             return resend.response
 
         resend.__aenter__ = AsyncMock(side_effect=late_response)
-        mock_post.side_effect = [resend, _json_cm(LOGIN_SUCCESS)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        mock_post.side_effect = [resend, fake_response(LOGIN_SUCCESS)]
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
-        resending = asyncio.create_task(s.resend_2fa())
+        resending = asyncio.create_task(new_client.resend_2fa())
         await asyncio.sleep(0)
-        await s.login_2fa("123456")
+        await new_client.login_2fa("123456")
         verified.set()
         await resending
-        await s.clientsession.close()
 
-        assert s.token == ACCESS_TOKEN
-        assert s._challenge_token is None
+        assert new_client.token == ACCESS_TOKEN
+        assert new_client._challenge is None
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resend_2fa__without_challenge_does_not_post(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(AuthenticationError, match="resend_2fa"):
-            await s.resend_2fa()
+            await new_client.resend_2fa()
         mock_post.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__code_provider_verifies_without_a_second_login(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
+        mock_post.side_effect = [
+            fake_response(SMS_CHALLENGE),
+            fake_response(LOGIN_SUCCESS),
+        ]
         seen = {}
 
         async def provide(challenge: TwoFactorRequired) -> str:
@@ -1316,15 +1308,15 @@ class TestSmsTwoFactor:
             seen["channel"] = challenge.channel
             return "123456"
 
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, two_factor_code=provide)
-        await s.login()
+        client = make_client(two_factor_code=provide)
+        await client.login()
 
         assert seen == {
             "token": CHALLENGE_TOKEN,
             "phone": CHALLENGE_PHONE,
             "channel": "sms",
         }
-        assert s.token == ACCESS_TOKEN
+        assert client.token == ACCESS_TOKEN
         assert [call.args[0] for call in mock_post.call_args_list] == [
             f"{API}auth2/login",
             f"{API}auth2/2fa/verify",
@@ -1333,18 +1325,20 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__sync_provider_can_be_attached_after_the_challenge(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         """Setting `two_factor_code` later must not repeat the password POST."""
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [
+            fake_response(SMS_CHALLENGE),
+            fake_response(LOGIN_SUCCESS),
+        ]
         with pytest.raises(TwoFactorRequired):
-            await s.login()
+            await new_client.login()
 
-        s.two_factor_code = lambda challenge: "654321"
-        await s.login()
+        new_client.two_factor_code = lambda challenge: "654321"
+        await new_client.login()
 
-        assert s.token == ACCESS_TOKEN
+        assert new_client.token == ACCESS_TOKEN
         assert mock_post.call_args_list[1].kwargs["json"]["code"] == "654321"
         assert [call.args[0] for call in mock_post.call_args_list].count(
             f"{API}auth2/login"
@@ -1353,16 +1347,15 @@ class TestSmsTwoFactor:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__access_token_wins_over_a_challenge_body(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         """A body that already carries an access token is a finished login."""
-        mock_post.return_value = _json_cm({**SMS_CHALLENGE, **LOGIN_SUCCESS})
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.return_value = fake_response({**SMS_CHALLENGE, **LOGIN_SUCCESS})
 
-        await s.login()
+        await new_client.login()
 
-        assert s.token == ACCESS_TOKEN
-        assert s._challenge_token is None
+        assert new_client.token == ACCESS_TOKEN
+        assert new_client._challenge is None
         mock_post.assert_called_once()
 
 
@@ -1384,19 +1377,18 @@ class TestResumeChallenge:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resumed_challenge_verifies_without_posting_the_password(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(LOGIN_SUCCESS)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        mock_post.return_value = fake_response(LOGIN_SUCCESS)
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
         with pytest.raises(TwoFactorRequired) as exc_info:
-            await s.login()
+            await new_client.login()
         assert exc_info.value.channel == "sms"
         assert exc_info.value.as_dict()["token"] == CHALLENGE_TOKEN
         mock_post.assert_not_called()
 
-        await s.login_2fa("123456")
+        await new_client.login_2fa("123456")
 
         mock_post.assert_called_once_with(
             f"{API}auth2/2fa/verify",
@@ -1405,21 +1397,25 @@ class TestResumeChallenge:
                 "code": "123456",
                 "phoneNumber": CHALLENGE_PHONE,
             },
+            allow_redirects=False,
         )
-        assert s.token == ACCESS_TOKEN
+        assert new_client.token == ACCESS_TOKEN
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resume_challenge_round_trip_skips_the_password_post(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
-        first = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [
+            fake_response(SMS_CHALLENGE),
+            fake_response(LOGIN_SUCCESS),
+        ]
+        first = make_client()
         with pytest.raises(TwoFactorRequired) as started:
             await first.login()
         saved = json.loads(json.dumps(started.value.as_dict()))
 
-        second = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        second = make_client()
         second.resume_challenge(**saved)
         with pytest.raises(TwoFactorRequired) as resumed:
             await second.login()
@@ -1436,14 +1432,13 @@ class TestResumeChallenge:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_resume_challenge_replaces_a_previous_challenge(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(LOGIN_SUCCESS)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge("OLD_CHALLENGE", "****11")
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        mock_post.return_value = fake_response(LOGIN_SUCCESS)
+        new_client.resume_challenge("OLD_CHALLENGE", "****11")
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
-        await s.login_2fa("123456")
+        await new_client.login_2fa("123456")
 
         mock_post.assert_called_once_with(
             f"{API}auth2/2fa/verify",
@@ -1452,38 +1447,39 @@ class TestResumeChallenge:
                 "code": "123456",
                 "phoneNumber": CHALLENGE_PHONE,
             },
+            allow_redirects=False,
         )
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_resumed_challenge_does_not_log_in_on_api_call(
-        self, mock_post: MagicMock, mock_get: MagicMock
+        self, mock_post: MagicMock, mock_get: MagicMock, new_client: Spond
     ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
         with pytest.raises(TwoFactorRequired):
-            await s.get_event("ID1")
+            await new_client.get_event("ID1")
 
         mock_post.assert_not_called()
         mock_get.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_incomplete_challenge_is_rejected(self, mock_post: MagicMock) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+    async def test_incomplete_challenge_is_rejected(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
         with pytest.raises(ValueError):
-            s.resume_challenge("", CHALLENGE_PHONE)
+            new_client.resume_challenge("", CHALLENGE_PHONE)
         with pytest.raises(ValueError):
-            s.resume_challenge(CHALLENGE_TOKEN, "   ")
+            new_client.resume_challenge(CHALLENGE_TOKEN, "   ")
         with pytest.raises(ValueError):
-            s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE, channel="")
+            new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE, channel="")
         with pytest.raises(ValueError):
-            s.resume_challenge(None, CHALLENGE_PHONE)  # type: ignore[arg-type]
+            new_client.resume_challenge(None, CHALLENGE_PHONE)  # type: ignore[arg-type]
 
         mock_post.assert_not_called()
-        assert s._challenge_token is None
+        assert new_client._challenge is None
 
 
 class TestLoginLockout:
@@ -1503,15 +1499,14 @@ class TestLoginLockout:
     )
     @patch("aiohttp.ClientSession.post")
     async def test_login__lockout_is_explicit_and_not_retried(
-        self, mock_post: MagicMock, body: JSONDict
+        self, mock_post: MagicMock, body: JSONDict, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(body)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.return_value = fake_response(body)
 
         with pytest.raises(LoginAttemptsExceeded) as first:
-            await s.login()
+            await new_client.login()
         with pytest.raises(LoginAttemptsExceeded) as second:
-            await s.login()
+            await new_client.login()
 
         mock_post.assert_called_once()
         for raised in (first.value, second.value):
@@ -1520,23 +1515,21 @@ class TestLoginLockout:
             assert "1002" in message
             assert "LOCKOUT_SECRET" not in message
             assert CHALLENGE_PHONE not in message
-        assert s.token is None
-        assert s._challenge_token is None
+        assert new_client.token is None
+        assert new_client._challenge is None
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login_2fa__after_lockout_does_not_post(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.side_effect = [_json_cm({"errorKey": "outOfLoginAttempts"})]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [fake_response({"errorKey": "outOfLoginAttempts"})]
         with pytest.raises(LoginAttemptsExceeded):
-            await s.login()
-        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+            await new_client.login()
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
 
         with pytest.raises(LoginAttemptsExceeded):
-            await s.login_2fa("123456")
-        await s.clientsession.close()
+            await new_client.login_2fa("123456")
 
         mock_post.assert_called_once()
 
@@ -1551,60 +1544,48 @@ class TestLoginOutage:
         mock_post: MagicMock,
         mock_get: MagicMock,
         body: JSONDict | list[JSONDict] | None,
+        new_client: Spond,
     ) -> None:
-        outage = _json_cm(body)
-        outage.response.ok = False
-        outage.response.status = 502
-        outage.response.text = AsyncMock(return_value=json.dumps(body))
-        mock_post.side_effect = [outage, _json_cm(LOGIN_SUCCESS)]
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        outage = fake_response(body, status=502)
+        mock_post.side_effect = [outage, fake_response(LOGIN_SUCCESS)]
+        mock_get.return_value = fake_response([])
 
         with pytest.raises(SpondAPIError, match="502") as exc_info:
-            await s.get_groups()
+            await new_client.get_groups()
         assert "SECRET" not in str(exc_info.value)
-        assert await s.get_groups() == []
-        await s.clientsession.close()
+        assert await new_client.get_groups() == []
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_error_page_is_not_a_refused_login(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        error_page = _json_cm(None)
-        error_page.response.ok = False
-        error_page.response.status = 403
+        error_page = fake_response(None, status=403)
         mock_post.return_value = error_page
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
         with pytest.raises(SpondAPIError, match="403"):
-            await s.login()
-        await s.clientsession.close()
+            await new_client.login()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refused_login_is_an_authentication_error(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        refused = _json_cm({"message": "Wrong password"})
-        refused.response.ok = False
-        refused.response.status = 401
+        refused = fake_response({"message": "Wrong password"}, status=401)
         mock_post.return_value = refused
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
         with pytest.raises(AuthenticationError, match="Wrong password"):
-            await s.login()
-        await s.clientsession.close()
+            await new_client.login()
 
 
 class TestConcurrentLogin:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_concurrent_logins_share_one_challenge(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
         """Each password login sends an SMS, so only one may be posted."""
-        challenge = _json_cm(SMS_CHALLENGE)
+        challenge = fake_response(SMS_CHALLENGE)
 
         async def slow_response() -> MagicMock:
             await asyncio.sleep(0)  # Lets the other login start.
@@ -1612,10 +1593,10 @@ class TestConcurrentLogin:
 
         challenge.__aenter__ = AsyncMock(side_effect=slow_response)
         mock_post.return_value = challenge
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
-        results = await asyncio.gather(s.login(), s.login(), return_exceptions=True)
-        await s.clientsession.close()
+        results = await asyncio.gather(
+            new_client.login(), new_client.login(), return_exceptions=True
+        )
 
         assert [type(result) for result in results] == [TwoFactorRequired] * 2
         mock_post.assert_called_once()
@@ -1623,64 +1604,65 @@ class TestConcurrentLogin:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_cancelled_caller_does_not_cancel_login_for_others(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.side_effect = [_json_cm(LOGIN_SUCCESS)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.side_effect = [fake_response(LOGIN_SUCCESS)]
 
-        cancelled = asyncio.create_task(s.login())
-        waiting = asyncio.create_task(s.login())
+        cancelled = asyncio.create_task(new_client.login())
+        waiting = asyncio.create_task(new_client.login())
         await asyncio.sleep(0)
         cancelled.cancel()
         await waiting
-        await s.clientsession.close()
 
-        assert s.token == ACCESS_TOKEN
+        assert new_client.token == ACCESS_TOKEN
         mock_post.assert_called_once()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
-    async def test_failed_login_can_be_tried_again(self, mock_post: MagicMock) -> None:
-        mock_post.side_effect = [_json_cm({"error": "down"}), _json_cm(LOGIN_SUCCESS)]
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+    async def test_failed_login_can_be_tried_again(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
+        mock_post.side_effect = [
+            fake_response({"error": "down"}),
+            fake_response(LOGIN_SUCCESS),
+        ]
 
         with pytest.raises(AuthenticationError):
-            await s.login()
-        await s.login()
-        await s.clientsession.close()
+            await new_client.login()
+        await new_client.login()
 
-        assert s.token == ACCESS_TOKEN
+        assert new_client.token == ACCESS_TOKEN
 
 
 class TestTokenReuse:
     @pytest.mark.asyncio
-    async def test_constructor_stores_saved_tokens(self) -> None:
-        s = Spond(
-            MOCK_USERNAME,
-            MOCK_PASSWORD,
+    async def test_constructor_stores_saved_tokens(
+        self, make_client: Callable[..., Spond]
+    ) -> None:
+        client = make_client(
             access_token=ACCESS_TOKEN,
             refresh_token=REFRESH_TOKEN,
         )
-        assert s.token == ACCESS_TOKEN
-        assert s.refresh_token == REFRESH_TOKEN
+        assert client.token == ACCESS_TOKEN
+        assert client.refresh_token == REFRESH_TOKEN
 
         club = SpondClub(MOCK_USERNAME, MOCK_PASSWORD, access_token="CLUB_ACCESS")
+        await club.clientsession.close()
         assert club.token == "CLUB_ACCESS"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     @patch("aiohttp.ClientSession.get")
     async def test_saved_access_token_skips_login(
-        self, mock_get: MagicMock, mock_post: MagicMock
+        self,
+        mock_get: MagicMock,
+        mock_post: MagicMock,
+        make_client: Callable[..., Spond],
     ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, access_token=ACCESS_TOKEN)
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"id": "ID1", "heading": "Event One"}
-        )
+        client = make_client(access_token=ACCESS_TOKEN)
+        mock_get.return_value = fake_response({"id": "ID1", "heading": "Event One"})
 
-        event = await s.get_event("ID1")
+        event = await client.get_event("ID1")
 
         assert event.uid == "ID1"
         mock_post.assert_not_called()
@@ -1692,9 +1674,9 @@ class TestTokenReuse:
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refresh_access_token__posts_value_and_rotates(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.return_value = _json_cm(
+        mock_post.return_value = fake_response(
             {
                 "accessToken": {
                     "token": "ACCESS_TOKEN_2",
@@ -1706,25 +1688,26 @@ class TestTokenReuse:
                 },
             }
         )
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, refresh_token="REFRESH_OLD")
+        client = make_client(refresh_token="REFRESH_OLD")
 
-        await s.refresh_access_token()
+        await client.refresh_access_token()
 
         mock_post.assert_called_once_with(
             f"{API}auth2/login/refresh",
             json={"value": "REFRESH_OLD"},
+            allow_redirects=False,
         )
-        assert s.token == "ACCESS_TOKEN_2"
-        assert s.token_expiration == "2026-06-01T00:00:00Z"
-        assert s.refresh_token == "REFRESH_TOKEN_2"
-        assert s.refresh_token_expiration == "2026-09-01T00:00:00Z"
+        assert client.token == "ACCESS_TOKEN_2"
+        assert client.token_expiration == "2026-06-01T00:00:00Z"
+        assert client.refresh_token == "REFRESH_TOKEN_2"
+        assert client.refresh_token_expiration == "2026-09-01T00:00:00Z"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refresh_access_token__keeps_refresh_token_when_omitted(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.return_value = _json_cm(
+        mock_post.return_value = fake_response(
             {
                 "accessToken": {
                     "token": "ACCESS_TOKEN_2",
@@ -1732,27 +1715,23 @@ class TestTokenReuse:
                 }
             }
         )
-        s = Spond(
-            MOCK_USERNAME,
-            MOCK_PASSWORD,
+        client = make_client(
             access_token="ACCESS_OLD",
             refresh_token="REFRESH_OLD",
         )
 
-        await s.refresh_access_token()
+        await client.refresh_access_token()
 
-        assert s.token == "ACCESS_TOKEN_2"
-        assert s.refresh_token == "REFRESH_OLD"
+        assert client.token == "ACCESS_TOKEN_2"
+        assert client.refresh_token == "REFRESH_OLD"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refresh_access_token__failure_keeps_previous_tokens(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.return_value = _json_cm({"error": "invalid refresh token"})
-        s = Spond(
-            MOCK_USERNAME,
-            MOCK_PASSWORD,
+        mock_post.return_value = fake_response({"error": "invalid refresh token"})
+        client = make_client(
             access_token="ACCESS_OLD",
             refresh_token="REFRESH_OLD",
         )
@@ -1760,37 +1739,36 @@ class TestTokenReuse:
         with pytest.raises(
             AuthenticationError, match="invalid refresh token"
         ) as exc_info:
-            await s.refresh_access_token()
+            await client.refresh_access_token()
 
         assert not isinstance(exc_info.value, LoginAttemptsExceeded)
-        assert s.token == "ACCESS_OLD"
-        assert s.refresh_token == "REFRESH_OLD"
+        assert client.token == "ACCESS_OLD"
+        assert client.refresh_token == "REFRESH_OLD"
         mock_post.assert_called_once()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refresh_access_token__missing_token_does_not_post(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, new_client: Spond
     ) -> None:
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         with pytest.raises(AuthenticationError, match="refresh token"):
-            await s.refresh_access_token()
+            await new_client.refresh_access_token()
         mock_post.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_refresh_access_token__lockout_is_not_retried(
-        self, mock_post: MagicMock
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
     ) -> None:
-        mock_post.return_value = _json_cm(
+        mock_post.return_value = fake_response(
             {"errorKey": "outOfLoginAttempts", "errorCode": 1002}
         )
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, refresh_token="REFRESH_OLD")
+        client = make_client(refresh_token="REFRESH_OLD")
 
         with pytest.raises(LoginAttemptsExceeded):
-            await s.refresh_access_token()
+            await client.refresh_access_token()
         with pytest.raises(LoginAttemptsExceeded):
-            await s.refresh_access_token()
+            await client.refresh_access_token()
 
         mock_post.assert_called_once()
 
@@ -1802,15 +1780,14 @@ class TestLoginOnFirstRequest:
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_api_call__two_factor_does_not_log_in_again(
-        self, mock_post: MagicMock, mock_get: MagicMock
+        self, mock_post: MagicMock, mock_get: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(SMS_CHALLENGE)
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        mock_post.return_value = fake_response(SMS_CHALLENGE)
 
         with pytest.raises(TwoFactorRequired):
-            await s.get_event("ID1")
+            await new_client.get_event("ID1")
         with pytest.raises(TwoFactorRequired):
-            await s.get_event("ID1")
+            await new_client.get_event("ID1")
 
         mock_post.assert_called_once()
         mock_get.assert_not_called()
@@ -1819,20 +1796,22 @@ class TestLoginOnFirstRequest:
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_api_call__code_provider_then_fetches(
-        self, mock_post: MagicMock, mock_get: MagicMock
+        self,
+        mock_post: MagicMock,
+        mock_get: MagicMock,
+        make_client: Callable[..., Spond],
     ) -> None:
-        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"id": "ID1", "heading": "Event One"}
-        )
+        mock_post.side_effect = [
+            fake_response(SMS_CHALLENGE),
+            fake_response(LOGIN_SUCCESS),
+        ]
+        mock_get.return_value = fake_response({"id": "ID1", "heading": "Event One"})
 
         async def provide(_challenge: TwoFactorRequired) -> str:
             return "123456"
 
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, two_factor_code=provide)
-        event = await s.get_event("ID1")
+        client = make_client(two_factor_code=provide)
+        event = await client.get_event("ID1")
 
         assert event.uid == "ID1"
         assert [call.args[0] for call in mock_post.call_args_list] == [
@@ -1848,31 +1827,30 @@ class TestLoginOnFirstRequest:
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_api_call__rejected_code_can_be_retried(
-        self, mock_post: MagicMock, mock_get: MagicMock
+        self,
+        mock_post: MagicMock,
+        mock_get: MagicMock,
+        make_client: Callable[..., Spond],
     ) -> None:
         mock_post.side_effect = [
-            _json_cm(SMS_CHALLENGE),
-            _json_cm({"error": "Invalid code"}),
-            _json_cm(LOGIN_SUCCESS),
+            fake_response(SMS_CHALLENGE),
+            fake_response({"error": "Invalid code"}),
+            fake_response(LOGIN_SUCCESS),
         ]
-        mock_get.return_value.__aenter__.return_value.ok = True
-        mock_get.return_value.__aenter__.return_value.status = 200
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"id": "ID1", "heading": "Event One"}
-        )
+        mock_get.return_value = fake_response({"id": "ID1", "heading": "Event One"})
 
         async def provide(_challenge: TwoFactorRequired) -> str:
             return "000000"
 
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD, two_factor_code=provide)
+        client = make_client(two_factor_code=provide)
 
         with pytest.raises(AuthenticationError, match="Invalid code"):
-            await s.get_event("ID1")
+            await client.get_event("ID1")
 
         mock_get.assert_not_called()
 
-        await s.login_2fa("123456")
-        event = await s.get_event("ID1")
+        await client.login_2fa("123456")
+        event = await client.get_event("ID1")
 
         assert event.uid == "ID1"
         assert [call.args[0] for call in mock_post.call_args_list] == [
@@ -1885,17 +1863,16 @@ class TestLoginOnFirstRequest:
     @patch("aiohttp.ClientSession.get")
     @patch("aiohttp.ClientSession.post")
     async def test_api_call__lockout_does_not_log_in_again(
-        self, mock_post: MagicMock, mock_get: MagicMock
+        self, mock_post: MagicMock, mock_get: MagicMock, new_client: Spond
     ) -> None:
-        mock_post.return_value = _json_cm(
+        mock_post.return_value = fake_response(
             {"errorKey": "outOfLoginAttempts", "errorCode": 1002}
         )
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
 
         with pytest.raises(LoginAttemptsExceeded):
-            await s.get_event("ID1")
+            await new_client.get_event("ID1")
         with pytest.raises(LoginAttemptsExceeded):
-            await s.get_event("ID1")
+            await new_client.get_event("ID1")
 
         mock_post.assert_called_once()
         mock_get.assert_not_called()
@@ -1904,9 +1881,11 @@ class TestLoginOnFirstRequest:
     @pytest.mark.parametrize(
         ("status", "body"),
         [
-            (401, {"message": "Wrong password"}),
-            (429, {"message": "Too many requests"}),
+            (307, None),
             (403, []),
+            (429, {"message": "Too many requests"}),
+            (429, []),
+            (502, {"message": "Bad gateway"}),
         ],
     )
     @patch("aiohttp.ClientSession.get")
@@ -1917,16 +1896,112 @@ class TestLoginOnFirstRequest:
         mock_get: MagicMock,
         status: int,
         body: JSONDict | list[JSONDict],
+        new_client: Spond,
     ) -> None:
-        refused = _json_cm(body)
-        refused.response.ok = False
-        refused.response.status = status
-        mock_post.side_effect = [refused, _json_cm(LOGIN_SUCCESS)]
-        mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
-        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        failed = fake_response(body, status=status)
+        mock_post.side_effect = [failed, fake_response(LOGIN_SUCCESS)]
+        mock_get.return_value = fake_response([])
 
-        with pytest.raises(AuthenticationError):
-            await s.get_groups()
-        assert not s.clientsession.closed
-        assert await s.get_groups() == []
-        await s.clientsession.close()
+        with pytest.raises(SpondAPIError, match=str(status)):
+            await new_client.get_groups()
+        assert not new_client.clientsession.closed
+        assert await new_client.get_groups() == []
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__refused_login_is_only_tried_again_by_login(
+        self, mock_post: MagicMock, mock_get: MagicMock, new_client: Spond
+    ) -> None:
+        refused = fake_response({"message": "Wrong password"}, status=401)
+        mock_post.side_effect = [refused, fake_response(LOGIN_SUCCESS)]
+        mock_get.return_value = fake_response([])
+
+        for _ in range(3):
+            with pytest.raises(AuthenticationError, match="Wrong password"):
+                await new_client.get_groups()
+        mock_post.assert_called_once()
+
+        await new_client.login()
+        assert await new_client.get_groups() == []
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__restored_challenge_replaces_a_refused_login(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
+        mock_post.return_value = fake_response({"message": "Wrong password"})
+        with pytest.raises(AuthenticationError, match="Wrong password"):
+            await new_client.get_groups()
+
+        new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+
+        with pytest.raises(TwoFactorRequired):
+            await new_client.get_groups()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_lockout_with_status_429_is_still_a_lockout(
+        self, mock_post: MagicMock, new_client: Spond
+    ) -> None:
+        locked = fake_response({"errorKey": "outOfLoginAttempts"}, status=429)
+        mock_post.return_value = locked
+
+        for _ in range(2):
+            with pytest.raises(LoginAttemptsExceeded):
+                await new_client.get_groups()
+        mock_post.assert_called_once()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__lockout_replaces_a_refused_login(
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
+    ) -> None:
+        mock_post.side_effect = [
+            fake_response({"message": "Wrong password"}),
+            fake_response({"errorKey": "outOfLoginAttempts"}),
+        ]
+        client = make_client(refresh_token=REFRESH_TOKEN)
+
+        with pytest.raises(AuthenticationError, match="Wrong password"):
+            await client.get_groups()
+        with pytest.raises(LoginAttemptsExceeded):
+            await client.refresh_access_token()
+        with pytest.raises(LoginAttemptsExceeded):
+            await client.get_groups()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__new_challenge_replaces_a_refused_login(
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
+    ) -> None:
+        mock_post.side_effect = [
+            fake_response({"message": "Wrong password"}),
+            fake_response(SMS_CHALLENGE),
+        ]
+        client = make_client(refresh_token=REFRESH_TOKEN)
+
+        with pytest.raises(AuthenticationError, match="Wrong password"):
+            await client.get_groups()
+        with pytest.raises(TwoFactorRequired):
+            await client.refresh_access_token()
+        with pytest.raises(TwoFactorRequired):
+            await client.get_groups()
+
+    @pytest.mark.asyncio
+    async def test_login_requests_do_not_follow_redirects(
+        self, new_client: Spond
+    ) -> None:
+        with patch("aiohttp.ClientSession.post") as mock_post:
+            mock_post.side_effect = lambda *_args, **_kwargs: fake_response(
+                LOGIN_SUCCESS
+            )
+            await new_client.login()
+            await new_client.refresh_access_token()
+            new_client.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+            await new_client.resend_2fa()
+            await new_client.login_2fa("123456")
+
+        assert mock_post.call_count == 4
+        for call in mock_post.call_args_list:
+            assert call.kwargs["allow_redirects"] is False
