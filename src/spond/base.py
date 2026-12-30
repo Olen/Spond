@@ -39,6 +39,7 @@ from spond import (
     AuthenticationError,
     JSONDict,
     LoginAttemptsExceeded,
+    SpondAPIError,
     TwoFactorCodeProvider,
     TwoFactorRequired,
 )
@@ -174,7 +175,7 @@ class _SpondBase(ABC):
 
         Raises
         ------
-        ValueError
+        SpondAPIError
             Raised when the request to the API fails.
         """
         send = getattr(self.clientsession, method)
@@ -184,10 +185,10 @@ class _SpondBase(ABC):
 
     @staticmethod
     async def _raise_if_failed(r: aiohttp.ClientResponse) -> None:
-        """Raise `ValueError` with the status and body of a failed response."""
+        """Raise `SpondAPIError` with the status and body of a failed response."""
         if not r.ok:
             error_details = await r.text()
-            raise ValueError(f"Request failed with status {r.status}: {error_details}")
+            raise SpondAPIError(r.status, error_details)
 
     async def login(self) -> None:
         """Authenticate against the Spond API and store the access token.
@@ -214,7 +215,7 @@ class _SpondBase(ABC):
             The account is locked (`outOfLoginAttempts`, code 1002).
         AuthenticationError
             The response did not include a usable access token.
-        ValueError
+        SpondAPIError
             The request failed, for example during an outage at Spond. The
             client can be used again.
         """
@@ -269,6 +270,8 @@ class _SpondBase(ABC):
             The account is locked.
         TwoFactorRequired
             The verify response is itself a new SMS challenge.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if not isinstance(code, str):
@@ -310,9 +313,11 @@ class _SpondBase(ABC):
         Raises
         ------
         AuthenticationError
-            No challenge is pending, or the resend request failed.
+            No challenge is pending, or Spond refused to send a new code.
         LoginAttemptsExceeded
             The account is locked.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if self._challenge is None:
@@ -326,7 +331,7 @@ class _SpondBase(ABC):
         async with self.clientsession.post(url, json={"token": sent_token}) as r:
             status = r.status
             succeeded = r.ok
-            result = await _read_json_object(r)
+            result = await self._read_login_response(r)
         self._raise_if_lockout_response(result)
         if not succeeded:
             raise AuthenticationError(
@@ -355,6 +360,8 @@ class _SpondBase(ABC):
             No refresh token is stored, or the response has no access token.
         LoginAttemptsExceeded
             The account is locked.
+        SpondAPIError
+            The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if not self.refresh_token:
@@ -465,15 +472,25 @@ class _SpondBase(ABC):
     async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON and return the object body, or ``{}`` when there is none."""
         async with self.clientsession.post(url, json=payload) as response:
-            # The body is left out of the errors, as it may contain tokens.
-            outage = f"Login request failed with status {response.status}."
-            if not response.ok and response.status >= 500:
-                raise ValueError(outage)
-            result = await _read_json_object(response)
-            # Spond explains a refused login in the body.
-            if not response.ok and not result:
-                raise ValueError(outage)
-            return result
+            return await self._read_login_response(response)
+
+    @staticmethod
+    async def _read_login_response(response: aiohttp.ClientResponse) -> dict:
+        """Return the object body of a login response, also of a refused login.
+
+        Raises
+        ------
+        SpondAPIError
+            The request failed, and the body does not explain why.
+        """
+        # The body is left out of the errors, as it may contain tokens.
+        if not response.ok and response.status >= 500:
+            raise SpondAPIError(response.status)
+        result = await _read_json_object(response)
+        # Spond explains a refused login in the body.
+        if not response.ok and not result:
+            raise SpondAPIError(response.status)
+        return result
 
     @staticmethod
     def _access_token_from(login_result: JSONDict) -> str | None:

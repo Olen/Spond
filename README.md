@@ -100,7 +100,7 @@ await s.refresh_access_token()
 
 After a login or a refresh, the tokens are in `s.token` and `s.refresh_token`. Store them as securely as your password.
 
-A token is not renewed by itself. When it has expired, requests raise `ValueError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
+A token is not renewed by itself. When it has expired, requests raise `SpondAPIError` with status 401. Call `refresh_access_token()`, or set `s.token = None` to log in with the password again.
 
 ## Key methods
 
