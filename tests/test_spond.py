@@ -1917,9 +1917,11 @@ class TestLoginOnFirstRequest:
         mock_post.side_effect = [refused, fake_response(LOGIN_SUCCESS)]
         mock_get.return_value = fake_response([])
 
-        for _ in range(3):
+        for _ in range(2):
             with pytest.raises(AuthenticationError, match="Wrong password"):
                 await new_client.get_groups()
+            with pytest.raises(AuthenticationError, match="Wrong password"):
+                await new_client.get_event("ID1")
         mock_post.assert_called_once()
 
         await new_client.login()

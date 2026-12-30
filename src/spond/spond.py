@@ -624,9 +624,8 @@ class Spond(_SpondBase):
             raise EventNotFoundError(f"No event with id='{uid}'.")
         url = self._url("sponds", uid)
         params = {"includeComments": "true"}
-        if not self.token:
-            # Outside the `try`, since a failed login can also have status 404.
-            await self.login()
+        # Outside the `try`, since a failed login can also have status 404.
+        await self._log_in_if_needed()
         try:
             async with self._request("get", url, params=params) as r:
                 data = await r.json()
