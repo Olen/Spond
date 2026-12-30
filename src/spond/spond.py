@@ -75,8 +75,6 @@ class Spond(_SpondBase):
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
     _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
     _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
-    _EVENT: ClassVar = "event"
-    _GROUP: ClassVar = "group"
 
     def __init__(
         self,
@@ -130,21 +128,31 @@ class Spond(_SpondBase):
         self.profile: JSONDict | None = None
         self.formations: list[JSONDict] | None = None
 
-    async def _login_chat(self) -> None:
-        """Perform the secondary handshake with Spond's chat server.
+    async def _chat_headers(self) -> dict[str, str]:
+        """Return the headers for Spond's chat server, and log in there first
+        if needed.
 
-        The chat API lives on a separate host and uses its own short-lived
-        token (`self._auth`) rather than the regular Bearer token used by the
-        core API. This method is called lazily by `get_messages`,
-        `send_message`, and `_continue_chat` on their first use; the resulting
-        `self._chat_url` and `self._auth` are cached for the lifetime of the
-        client.
+        The chat server has its own address and token, which are kept for the
+        lifetime of the client.
         """
-        api_chat_url = f"{self.api_url}chat"
-        async with self._request("post", api_chat_url) as r:
-            result = await r.json()
-        self._chat_url = result["url"]
-        self._auth = result["auth"]
+        if self._auth is None:
+            async with self._request("post", f"{self.api_url}chat") as r:
+                result = await r.json()
+            self._chat_url = result["url"]
+            self._auth = result["auth"]
+        return {"auth": self._auth}
+
+    async def _send_chat_message(self, data: JSONDict) -> JSONDict:
+        """Send a text message to the chat server.
+
+        `data` holds the text, and either the chat to continue or the recipient
+        of a new one.
+        """
+        headers = await self._chat_headers()
+        url = f"{self._chat_url}/messages"
+        message = {**data, "type": "TEXT"}
+        async with self._request("post", url, json=message, headers=headers) as r:
+            return await r.json()
 
     @_SpondBase.require_authentication
     async def get_profile(self) -> JSONDict:
@@ -195,6 +203,7 @@ class Spond(_SpondBase):
             self.groups = await r.json()
             return self.groups
 
+    @_SpondBase.require_authentication
     async def get_group(self, uid: str) -> JSONDict:
         """Look up a single group by its unique id.
 
@@ -217,7 +226,11 @@ class Spond(_SpondBase):
         KeyError
             If no group with the given id is found (or the user has no groups).
         """
-        return await self._get_entity(self._GROUP, uid)
+        groups = self.groups or await self.get_groups()
+        for group in groups:
+            if group["id"] == uid:
+                return group
+        raise KeyError(f"No group with id='{uid}'.")
 
     @_SpondBase.require_authentication
     async def get_person(self, user: str) -> JSONDict:
@@ -529,7 +542,7 @@ class Spond(_SpondBase):
 
         "Chats" here refers to the in-app direct/group messaging feature, not
         comments on events or posts. Uses Spond's separate chat-server host
-        and chat token (handled internally by `_login_chat`).
+        and chat token (handled internally by `_chat_headers`).
 
         The full response is cached on `self.messages`.
 
@@ -550,48 +563,12 @@ class Spond(_SpondBase):
         ValueError
             Raised when the request to the API fails.
         """
-        if not self._auth:
-            await self._login_chat()
+        headers = await self._chat_headers()
         url = f"{self._chat_url}/chats/"
-        async with self._request(
-            "get",
-            url,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-            params={"max": str(max_chats)},
-        ) as r:
+        params = {"max": str(max_chats)}
+        async with self._request("get", url, headers=headers, params=params) as r:
             self.messages = await r.json()
         return self.messages
-
-    @_SpondBase.require_authentication
-    async def _continue_chat(self, chat_id: str, text: str) -> JSONDict:
-        """Append a text message to an existing chat thread.
-
-        Internal helper used by `send_message` when called with `chat_id`.
-        Performs the lazy chat-server login (`_login_chat`) on first use.
-
-        Parameters
-        ----------
-        chat_id : str
-            Identifier of the existing chat to continue.
-        text : str
-            Message body to send.
-
-        Returns
-        -------
-        JSONDict
-            The Spond API response for the send operation.
-        """
-        if not self._auth:
-            await self._login_chat()
-        url = f"{self._chat_url}/messages"
-        data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        async with self._request(
-            "post",
-            url,
-            json=data,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-        ) as r:
-            return await r.json()
 
     @_SpondBase.require_authentication
     async def send_message(
@@ -644,11 +621,8 @@ class Spond(_SpondBase):
             of the authenticated user's groups (propagated from
             `get_person`).
         """
-        if self._auth is None:
-            await self._login_chat()
-
         if chat_id is not None:
-            return await self._continue_chat(chat_id, text)
+            return await self._send_chat_message({"chatId": chat_id, "text": text})
         if group_uid is None or user is None:
             raise ValueError(
                 "send_message requires either chat_id (to continue an existing "
@@ -656,21 +630,13 @@ class Spond(_SpondBase):
             )
 
         user_obj = await self.get_person(user)
-        user_uid = user_obj["profile"]["id"]
-        url = f"{self._chat_url}/messages"
-        data = {
-            "text": text,
-            "type": "TEXT",
-            "recipient": user_uid,
-            "groupId": group_uid,
-        }
-        async with self._request(
-            "post",
-            url,
-            json=data,
-            headers={"auth": self._auth},  # type: ignore[dict-item]
-        ) as r:
-            return await r.json()
+        return await self._send_chat_message(
+            {
+                "text": text,
+                "recipient": user_obj["profile"]["id"],
+                "groupId": group_uid,
+            }
+        )
 
     @_SpondBase.require_authentication
     async def get_events(
@@ -766,6 +732,7 @@ class Spond(_SpondBase):
             self.events = await r.json()
             return self.events
 
+    @_SpondBase.require_authentication
     async def get_event(self, uid: str) -> JSONDict:
         """Look up a single event by its unique id.
 
@@ -792,7 +759,19 @@ class Spond(_SpondBase):
         ValueError
             If the API returns any other error.
         """
-        return await self._get_entity(self._EVENT, uid)
+        if not uid:
+            # `sponds/` with no uid is the list endpoint.
+            raise KeyError(f"No event with id='{uid}'.")
+        url = f"{self.api_url}sponds/{uid}"
+        # Without this, `comments` is missing from the event.
+        params = {"includeComments": "true"}
+        async with self.clientsession.get(
+            url, headers=self.auth_headers, params=params
+        ) as r:
+            if r.status == 404:
+                raise KeyError(f"No event with id='{uid}'.")
+            await self._raise_if_failed(r)
+            return await r.json()
 
     @_SpondBase.require_authentication
     async def create_event(
@@ -990,7 +969,7 @@ class Spond(_SpondBase):
     async def update_event(self, uid: str, updates: JSONDict) -> JSONDict:
         """Update an existing event by merging changes into the current state.
 
-        The implementation fetches the event via `_get_entity()`, copies the
+        The implementation fetches the event via `get_event()`, copies the
         fields present in `_EVENT_TEMPLATE` from the existing event as the
         base, then overlays any keys provided in `updates`. The merged event
         is POSTed back to `sponds/{uid}`.
@@ -1029,7 +1008,7 @@ class Spond(_SpondBase):
         if unknown_keys:
             raise ValueError(f"These keys can't be updated: {unknown_keys}")
 
-        event = await self._get_entity(self._EVENT, uid)
+        event = await self.get_event(uid)
         url = f"{self.api_url}sponds/{uid}"
 
         base_event = self._EVENT_TEMPLATE.copy()
@@ -1189,77 +1168,6 @@ class Spond(_SpondBase):
         """
         url = f"{self.api_url}sponds/{uid}/responses/{user}"
         async with self._request("put", url, json=payload) as r:
-            return await r.json()
-
-    @_SpondBase.require_authentication
-    async def _get_entity(self, entity_type: str, uid: str) -> JSONDict:
-        """Internal lookup helper shared by `get_event` and `get_group`.
-
-        Events are fetched directly by uid. Groups are looked up in
-        `self.groups`, triggering a fetch via `get_groups()` if the cache is
-        empty, then linearly scanned for a matching `id`. Raises `KeyError`
-        when nothing matches, also when the account has no groups.
-
-        Parameters
-        ----------
-        entity_type : str
-            One of `self._EVENT` (`"event"`) or `self._GROUP` (`"group"`).
-        uid : str
-            UID of the entity to find.
-
-        Returns
-        -------
-        JSONDict
-            The matching entity dict.
-
-        Raises
-        ------
-        KeyError
-            No entity with that id was found.
-        ValueError
-            The event fetch failed with a non-404 API error.
-        NotImplementedError
-            `entity_type` is something other than `"event"` or `"group"`.
-        """
-        if entity_type == self._EVENT:
-            # Direct fetch by uid, so this is not constrained by
-            # `get_events()`'s default `max_events` cap or its
-            # `include_scheduled=False` filter.
-            return await self._fetch_event_by_uid(uid)
-        if entity_type == self._GROUP:
-            if not self.groups:
-                await self.get_groups()
-            entities = self.groups
-        else:
-            errmsg = f"Entity type '{entity_type}' is not supported."
-            raise NotImplementedError(errmsg)
-
-        errmsg = f"No {entity_type} with id='{uid}'."
-        if not entities:
-            raise KeyError(errmsg)
-
-        for entity in entities:
-            if entity["id"] == uid:
-                return entity
-        raise KeyError(errmsg)
-
-    async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
-        """Fetch a single event from the singular endpoint.
-
-        `includeComments=true` makes the response shape match a list-endpoint
-        element (the singular endpoint otherwise omits the `comments` field).
-        """
-        if not uid:
-            # `sponds/` with no uid is the list endpoint.
-            raise KeyError(f"No event with id='{uid}'.")
-        url = f"{self.api_url}sponds/{uid}"
-        params = {"includeComments": "true"}
-        async with self.clientsession.get(
-            url, headers=self.auth_headers, params=params
-        ) as r:
-            if r.status == 404:
-                raise KeyError(f"No event with id='{uid}'.")
-            await self._raise_if_failed(r)
             return await r.json()
 
     @_SpondBase.require_authentication

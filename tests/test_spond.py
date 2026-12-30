@@ -180,7 +180,7 @@ class TestEventMethods:
         events list (regression test for #239)."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
-        # Not consumed by `_get_entity()`, which now fetches events over HTTP.
+        # Not used by `get_event()`, which fetches the event over HTTP.
         # Retained as the decoy for the `result is not s.events` assertion below.
         s.events = [{"id": "ID1", "heading": "Old"}]
 
@@ -512,8 +512,7 @@ class TestSendMessage:
     async def test_send_message__continues_chat_when_chat_id_given(
         self, mock_post: MagicMock, mock_token: str
     ) -> None:
-        """With `chat_id`, the call should route through `_continue_chat()`
-        and properly await it (regression: the await was missing)."""
+        """With `chat_id`, the message is sent to that chat."""
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         s._auth = "MOCK_CHAT_AUTH"
@@ -527,10 +526,36 @@ class TestSendMessage:
         result = await s.send_message(text="hello", chat_id="CHAT1")
         await s.clientsession.close()
 
-        assert result == api_response  # was a coroutine before the fix
+        assert result == api_response
         mock_post.assert_called_once()
         _, kwargs = mock_post.call_args
         assert kwargs["json"] == {"chatId": "CHAT1", "text": "hello", "type": "TEXT"}
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_send_message__logs_in_to_the_chat_server_once(
+        self, mock_post: MagicMock, mock_token: str
+    ) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = mock_token
+        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
+            return_value={
+                "url": "https://chat.example.invalid",
+                "auth": "MOCK_CHAT_AUTH",
+            }
+        )
+
+        await s.send_message(text="first", chat_id="CHAT1")
+        await s.send_message(text="second", chat_id="CHAT1")
+        await s.clientsession.close()
+
+        assert [call.args[0] for call in mock_post.call_args_list] == [
+            "https://api.spond.com/core/v1/chat",
+            "https://chat.example.invalid/messages",
+            "https://chat.example.invalid/messages",
+        ]
+        chat_headers = [call.kwargs["headers"] for call in mock_post.call_args_list[1:]]
+        assert chat_headers == [{"auth": "MOCK_CHAT_AUTH"}] * 2
 
     @pytest.mark.asyncio
     async def test_send_message__missing_args_raises_valueerror(
@@ -1292,7 +1317,7 @@ class TestFailedRequests:
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         s.token = mock_token
         event = AsyncMock(return_value={"id": "ID1"})
-        monkeypatch.setattr(s, "_fetch_event_by_uid", event)
+        monkeypatch.setattr(s, "get_event", event)
 
         with pytest.raises(ValueError, match="401: Not authenticated"):
             await s.update_event("ID1", {"description": "New"})
