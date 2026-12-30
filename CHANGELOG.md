@@ -11,6 +11,47 @@
 > - `pyproject.toml`: `"spond<2"`
 > - Command line: `pip install "spond<2"`
 
+## 1.3.0b2
+
+This is a beta. Install it with `pip install spond==1.3.0b2`.
+
+These are the changes since 1.3.0b1. If you come from 1.2.1, please read "Breaking changes" for 1.3.0b1 as well.
+
+### Changed
+
+- **A refused login is not tried again by every call.** If Spond refuses the login, for example because of a wrong password, later calls raise the same `AuthenticationError` without contacting Spond, since too many attempts lock the account. Call `login()` to try again. After an outage, the next call still logs in as before.
+- **Ids are checked.** An empty id, `.` and `..` raise `ValueError`, and special characters are escaped. Before, an id such as `../groups` changed which address was requested. `get_event("")` still raises `KeyError`.
+- Login requests no longer follow redirects, since they contain the password.
+- If Spond answers a login with status 429 (too many requests), or a request for a new SMS fails, you get a `SpondAPIError` instead of an `AuthenticationError`.
+
+### New
+
+- **Error types**, with the same names as in version 2. Code that catches `ValueError` or `KeyError` still works:
+
+  | Error | Raised when | Also a |
+  |---|---|---|
+  | `SpondAPIError` | A request fails. The status is in `status` | `ValueError` |
+  | `EventNotFoundError`, `GroupNotFoundError`, `PersonNotFoundError` | A lookup finds nothing | `KeyError` |
+  | `SpondError` | All errors from this library, including `AuthenticationError` | |
+
+- **`async with`** closes the session for you, also when something fails. It works for both `Spond` and `SpondClub`, and in version 2:
+
+  ```python
+  async with spond.Spond(username="me@example.invalid", password="secret") as s:
+      groups = await s.get_groups()
+  ```
+
+- `TwoFactorRequired` and `LoginAttemptsExceeded` can be copied and pickled.
+
+### Documentation
+
+- The date filters in `get_events()` only use the date, and ignore the time. This is not new, but it was not documented. You can also pass a `date`.
+
+### Please help us test
+
+- Login with an SMS code, also with `resend_2fa()`. The code for this has been simplified since 1.3.0b1.
+- The points listed for 1.3.0b1 below.
+
 ## 1.3.0b1
 
 This is a beta. Install it with `pip install spond==1.3.0b1`.
