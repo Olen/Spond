@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.0b2
+
+This is a beta. Install it with `pip install spond==2.0.0b2`.
+
+These are the changes since 2.0.0b1. If you come from version 1, please read "Breaking changes" for 2.0.0b1, and [the migration guide](https://github.com/Olen/Spond/blob/v2/MIGRATION.md).
+
+### Changed
+
+- **A refused login is not tried again by every request.** If Spond refuses the login, for example because of a wrong password, later requests raise the same `AuthenticationError` without contacting Spond, since too many attempts lock the account. Call `login()` to try again. After an outage, the next request still logs in as before.
+- Login requests no longer follow redirects, since they contain the password.
+- If Spond answers a login with status 429 (too many requests), or a request for a new SMS fails, you get a `SpondAPIError` instead of an `AuthenticationError`.
+
+### Fixed
+
+- **Several `save()` or `invite()` calls at once on the same object** now run one after the other. Before, one of two invitations could be lost, and so could a value that was set back while it was being saved.
+- `TwoFactorRequired` and `LoginAttemptsExceeded` can be copied and pickled.
+
+### Documentation
+
+- `min_start` and `max_start` in `get_events()` count from the meetup time, if an event has one. This is how Spond works, and it is not new.
+
+### Please help us test
+
+- Login with an SMS code, also with `resend_2fa()`. The code for this has been simplified since 2.0.0b1.
+- The points listed for 2.0.0b1 below.
+
 ## 2.0.0b1
 
 This is a beta. Install it with `pip install spond==2.0.0b1`.
