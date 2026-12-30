@@ -520,7 +520,8 @@ class Spond(_SpondBase):
         """Retrieve events visible to the authenticated user.
 
         Filters can narrow by group/subgroup, by start/end timestamp window,
-        and by visibility (scheduled, hidden). Times must be timezone-aware. The
+        and by visibility (scheduled, hidden). Times must be timezone-aware. If an
+        event has a meetup time, Spond uses that as the start of the event. The
         result is cached on `self.events`.
 
         Parameters
@@ -623,9 +624,8 @@ class Spond(_SpondBase):
             raise EventNotFoundError(f"No event with id='{uid}'.")
         url = self._url("sponds", uid)
         params = {"includeComments": "true"}
-        if not self.token:
-            # Outside the `try`, since a failed login can also have status 404.
-            await self.login()
+        # Outside the `try`, since a failed login can also have status 404.
+        await self._log_in_if_needed()
         try:
             async with self._request("get", url, params=params) as r:
                 data = await r.json()

@@ -14,7 +14,7 @@ except SpondAPIError as e:
 ```
 """
 
-from typing import Any
+from typing import Any, Self
 
 
 class SpondError(Exception):
@@ -154,6 +154,10 @@ class TwoFactorRequired(AuthenticationError):
             "or ask for a new one with resend_2fa()."
         )
 
+    def __reduce__(self) -> tuple[type[Self], tuple[str, str, str]]:
+        # Makes `pickle` and `copy` work, without the token in `args` and `repr()`.
+        return type(self), (self.token, self.phone_number, self.channel)
+
     def as_dict(self) -> dict[str, str]:
         """Return the challenge as a JSON-serialisable dict.
 
@@ -204,3 +208,7 @@ class LoginAttemptsExceeded(AuthenticationError):
             "Wait for Spond to unlock the account. "
             f"This client will not retry login.{detail}"
         )
+
+    def __reduce__(self) -> tuple[type[Self], tuple[dict[str, Any]]]:
+        # Makes `pickle` and `copy` keep `details`.
+        return type(self), (self.details,)
