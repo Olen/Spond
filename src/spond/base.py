@@ -9,6 +9,7 @@ Password login is a single `POST auth2/login`. When the account uses SMS
 two-factor authentication the response is a challenge, not an access token;
 `login_2fa()` finishes it. The client does not post the password again on
 its own, because each password login sends a new SMS and can lock the account.
+For the same reason, API calls do not try a refused login again.
 
 Not intended to be instantiated directly — use a subclass.
 """
@@ -22,6 +23,7 @@ import json
 from abc import ABC
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from typing import (
     Any,
     ClassVar,
@@ -121,6 +123,7 @@ class _SpondBase(ABC):
         self.two_factor_code = two_factor_code
         self._challenge: _Challenge | None = None
         self._login_lockout: LoginAttemptsExceeded | None = None
+        self._refused_login: str | None = None
         self._login_task: asyncio.Task[None] | None = None
 
     @property
@@ -150,13 +153,16 @@ class _SpondBase(ABC):
         """Decorator that calls `self.login()` before invoking `func` if the
         client is not yet authenticated.
 
-        The session stays open if the login fails, so the call can be tried
-        again.
+        If Spond has refused the login, this raises the same error again
+        without a new attempt, since too many attempts lock the account. Call
+        `login()` to try again. After other failures, the next call logs in.
         """
 
         @functools.wraps(func)
         async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
+                if self._refused_login is not None:
+                    raise AuthenticationError(self._refused_login)
                 await self.login()
             return await func(self, *args, **kwargs)
 
@@ -201,11 +207,15 @@ class _SpondBase(ABC):
         challenge; if `two_factor_code` is set, the code it returns is
         submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is raised.
 
-        This method does not retry. A second call while a challenge is
-        pending (including one restored with `resume_challenge()`), or after
-        `outOfLoginAttempts`, raises again without contacting the login
-        endpoint. Create a new client to start over, for example when the
-        challenge has expired. Concurrent calls share a single login attempt.
+        This method does not retry. After a refused login, such as a wrong
+        password, API calls raise the same error until this method is called
+        again.
+
+        A second call while a challenge is pending (including one restored with
+        `resume_challenge()`), or after `outOfLoginAttempts`, raises again
+        without contacting the login endpoint. Create a new client to start
+        over, for example when the challenge has expired. Concurrent calls
+        share a single login attempt.
 
         Raises
         ------
@@ -238,11 +248,18 @@ class _SpondBase(ABC):
             await self._finish_challenge(self._challenge)
             return
 
+        self._refused_login = None
         url = f"{self.api_url}{self._LOGIN_PATH}"
         result = await self._post_json(
             url, {"email": self.username, "password": self.password}
         )
-        await self._accept_auth_result(result, complete_challenge=True)
+        try:
+            await self._accept_auth_result(result, complete_challenge=True)
+        except AuthenticationError as error:
+            # A pending SMS challenge and a lockout have their own handling.
+            if self._challenge is None and self._login_lockout is None:
+                self._refused_login = str(error)
+            raise
 
     async def login_2fa(self, code: str) -> None:
         """Submit the SMS code for the challenge started by `login()`.
@@ -328,7 +345,9 @@ class _SpondBase(ABC):
 
         url = f"{self.api_url}auth2/2fa/resend"
         sent_token = self._challenge.token
-        async with self.clientsession.post(url, json={"token": sent_token}) as r:
+        async with self.clientsession.post(
+            url, json={"token": sent_token}, allow_redirects=False
+        ) as r:
             status = r.status
             succeeded = r.ok
             result = await self._read_login_response(r)
@@ -403,6 +422,7 @@ class _SpondBase(ABC):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"challenge {name} must be a non-empty string.")
         self._challenge = challenge
+        self._refused_login = None
 
     async def _finish_challenge(self, challenge: _Challenge) -> None:
         """Submit the code from `two_factor_code`, or raise when it is not set."""
@@ -455,6 +475,7 @@ class _SpondBase(ABC):
     def _store_tokens(self, result: dict) -> None:
         """Save the bearer token and, when present, the refresh token."""
         self.token = self._extract_access_token(result)
+        self._refused_login = None
         access = result.get("accessToken")
         expiration = access.get("expiration") if isinstance(access, dict) else None
         self.token_expiration = expiration if isinstance(expiration, str) else None
@@ -471,7 +492,9 @@ class _SpondBase(ABC):
 
     async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON and return the object body, or ``{}`` when there is none."""
-        async with self.clientsession.post(url, json=payload) as response:
+        async with self.clientsession.post(
+            url, json=payload, allow_redirects=False
+        ) as response:
             return await self._read_login_response(response)
 
     @staticmethod
@@ -484,11 +507,14 @@ class _SpondBase(ABC):
             The request failed, and the body does not explain why.
         """
         # The body is left out of the errors, as it may contain tokens.
-        if not response.ok and response.status >= 500:
+        # Redirects are refused, as they could send the password elsewhere.
+        if response.status >= 500 or 300 <= response.status < 400:
             raise SpondAPIError(response.status)
         result = await _read_json_object(response)
+        if response.ok or _is_lockout(result):
+            return result
         # Spond explains a refused login in the body.
-        if not response.ok and not result:
+        if not result or response.status == HTTPStatus.TOO_MANY_REQUESTS:
             raise SpondAPIError(response.status)
         return result
 
