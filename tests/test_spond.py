@@ -1789,7 +1789,7 @@ class TestSmsTwoFactor:
 
         assert s.token == ACCESS_TOKEN
         assert s.refresh_token == REFRESH_TOKEN
-        assert s._challenge_token is None
+        assert s._challenge is None
         verify = mock_post.call_args_list[1]
         assert verify.args[0] == f"{API}auth2/2fa/verify"
         assert verify.kwargs["json"] == {
@@ -1842,7 +1842,7 @@ class TestSmsTwoFactor:
             await s.login_2fa(code)
 
         mock_post.assert_called_once()
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert s._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1901,7 +1901,7 @@ class TestSmsTwoFactor:
         with pytest.raises(AuthenticationError, match="expired") as exc_info:
             await s.resend_2fa()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert s._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
         assert CHALLENGE_TOKEN not in str(exc_info.value)
 
     @pytest.mark.asyncio
@@ -1919,7 +1919,7 @@ class TestSmsTwoFactor:
             await s.resend_2fa()
         await s.clientsession.close()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert s._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1933,7 +1933,29 @@ class TestSmsTwoFactor:
         await s.resend_2fa()
         await s.clientsession.close()
 
-        assert s._challenge_token == CHALLENGE_TOKEN
+        assert s._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_resend_2fa__token_only_reply_keeps_the_phone_number(
+        self, mock_post: MagicMock
+    ) -> None:
+        mock_post.side_effect = [
+            _json_cm({"token": "CHALLENGE_TOKEN_2"}),
+            _json_cm(LOGIN_SUCCESS),
+        ]
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+
+        await s.resend_2fa()
+        await s.login_2fa("123456")
+        await s.clientsession.close()
+
+        assert mock_post.call_args.kwargs["json"] == {
+            "token": "CHALLENGE_TOKEN_2",
+            "code": "123456",
+            "phoneNumber": CHALLENGE_PHONE,
+        }
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1961,7 +1983,7 @@ class TestSmsTwoFactor:
         await s.clientsession.close()
 
         assert s.token == ACCESS_TOKEN
-        assert s._challenge_token is None
+        assert s._challenge is None
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -2033,7 +2055,7 @@ class TestSmsTwoFactor:
         await s.login()
 
         assert s.token == ACCESS_TOKEN
-        assert s._challenge_token is None
+        assert s._challenge is None
         mock_post.assert_called_once()
 
 
@@ -2154,7 +2176,7 @@ class TestResumeChallenge:
             s.resume_challenge(None, CHALLENGE_PHONE)  # type: ignore[arg-type]
 
         mock_post.assert_not_called()
-        assert s._challenge_token is None
+        assert s._challenge is None
 
 
 class TestLoginLockout:
@@ -2192,7 +2214,7 @@ class TestLoginLockout:
             assert "LOCKOUT_SECRET" not in message
             assert CHALLENGE_PHONE not in message
         assert s.token is None
-        assert s._challenge_token is None
+        assert s._challenge is None
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
