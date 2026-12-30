@@ -2468,6 +2468,24 @@ class TestAuthenticationDecoratorSession:
             await client.get_groups()
 
     @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_api_call__new_challenge_replaces_a_refused_login(
+        self, mock_post: MagicMock, make_client: Callable[..., Spond]
+    ) -> None:
+        mock_post.side_effect = [
+            fake_response({"message": "Wrong password"}),
+            fake_response(SMS_CHALLENGE),
+        ]
+        client = make_client(refresh_token=REFRESH_TOKEN)
+
+        with pytest.raises(AuthenticationError, match="Wrong password"):
+            await client.get_groups()
+        with pytest.raises(TwoFactorRequired):
+            await client.refresh_access_token()
+        with pytest.raises(TwoFactorRequired):
+            await client.get_groups()
+
+    @pytest.mark.asyncio
     async def test_login_requests_do_not_follow_redirects(
         self, new_client: Spond
     ) -> None:

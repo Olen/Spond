@@ -161,8 +161,7 @@ class _SpondBase(ABC):
         @functools.wraps(func)
         async def wrapper(self: ClientT, *args: P.args, **kwargs: P.kwargs) -> ResultT:
             if not self.token:
-                if self._refused_login is not None:
-                    raise AuthenticationError(self._refused_login)
+                self._raise_if_login_refused()
                 await self.login()
             return await func(self, *args, **kwargs)
 
@@ -256,9 +255,7 @@ class _SpondBase(ABC):
         try:
             await self._accept_auth_result(result, complete_challenge=True)
         except AuthenticationError as error:
-            # A pending SMS challenge and a lockout have their own handling.
-            if self._challenge is None and self._login_lockout is None:
-                self._refused_login = str(error)
+            self._refused_login = str(error)
             raise
 
     async def login_2fa(self, code: str) -> None:
@@ -422,7 +419,6 @@ class _SpondBase(ABC):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"challenge {name} must be a non-empty string.")
         self._challenge = challenge
-        self._refused_login = None
 
     async def _finish_challenge(self, challenge: _Challenge) -> None:
         """Submit the code from `two_factor_code`, or raise when it is not set."""
@@ -464,12 +460,21 @@ class _SpondBase(ABC):
         if self._login_lockout is not None:
             raise LoginAttemptsExceeded(self._login_lockout.details)
 
+    def _raise_if_login_refused(self) -> None:
+        """Raise a refused login again, without calling the network.
+
+        `login()` handles a pending SMS challenge and a lockout itself.
+        """
+        if self._challenge is not None or self._login_lockout is not None:
+            return
+        if self._refused_login is not None:
+            raise AuthenticationError(self._refused_login)
+
     def _raise_if_lockout_response(self, result: dict) -> None:
         """Record and raise when the body is Spond's login lockout."""
         if not _is_lockout(result):
             return
         self._challenge = None
-        self._refused_login = None
         self._login_lockout = LoginAttemptsExceeded(_safe_diagnostics(result))
         raise self._login_lockout
 
