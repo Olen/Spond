@@ -34,11 +34,11 @@ class Spond(_SpondBase):
     `require_authentication` decorator inherited from `spond.base._SpondBase`);
     you do not need to call `login()` explicitly.
 
-    Accounts with SMS two-factor authentication do not receive an access
-    token from the password step. That call raises `TwoFactorRequired`
+    When two-factor authentication is required, accounts do not receive an
+    access token from the password step. That call raises `TwoFactorRequired`
     (or, if `two_factor_code` was passed, submits the code it returns).
-    Finish the login with `await login_2fa(code)`, or ask for a new SMS with
-    `resend_2fa()`. Too many logins lock the account
+    Finish the login with `await login_2fa(code)`, or ask for a new 2FA code
+    with `resend_2fa()`. Too many logins lock the account
     (`LoginAttemptsExceeded`). A login can be continued in another process
     with `resume_challenge()`.
 
@@ -95,8 +95,8 @@ class Spond(_SpondBase):
         username : str
             Spond account email address.
         password : str
-            Spond account password. Accounts with SMS two-factor
-            authentication also need `login_2fa()` (or `two_factor_code`).
+            Spond account password. When two-factor authentication is required
+            accounts also need `login_2fa()` (or `two_factor_code`).
         access_token : str, optional
             Bearer token saved from an earlier login. Authenticated calls
             then skip `login()` until `self.token` is cleared.
@@ -104,7 +104,7 @@ class Spond(_SpondBase):
             Refresh token for `refresh_access_token()`. Also set from a
             successful login when Spond returns one.
         two_factor_code : callable, optional
-            Receives the `TwoFactorRequired` challenge and returns the SMS
+            Receives the `TwoFactorRequired` challenge and returns the 2FA
             code (sync or async). When omitted, `login()` raises
             `TwoFactorRequired`.
         """
