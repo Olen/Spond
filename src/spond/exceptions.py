@@ -88,20 +88,21 @@ class AuthenticationError(SpondError):
 
 
 class TwoFactorRequired(AuthenticationError):
-    """Password was accepted, and Spond sent an SMS code instead of a token.
+    """Password was accepted, and Spond sent a 2FA code instead of a token.
 
     Raised by `login()` when the response carries a challenge (`token`,
-    `phoneNumber`, and `channel` ``"sms"``) rather than an `accessToken`.
-    The same challenge is stored on the client. Submit the code with
-    `login_2fa()`; request another SMS with `resend_2fa()`.
+    `phoneNumber`, and `channel` ``"sms"``) or (`token`, `email`, and `channel`
+    ``"email"``) rather than an `accessToken`.  The same challenge is stored on
+    the client. Submit the code with `login_2fa()`; request another 2FA code
+    with `resend_2fa()`.
 
     Calling `login()` again while this challenge is pending raises it again,
-    without sending the password or a new SMS. If the challenge has expired,
-    create a new client to start over.
+    without sending the password or a new 2FA code. If the challenge has
+    expired, create a new client to start over.
 
-    The challenge token and phone number are available as attributes.
-    They are omitted from the exception message so a log of the message
-    does not record them.
+    The challenge token and either phone number or email are available as
+    attributes.  They are omitted from the exception message so a log of the
+    message does not record them.
 
     `as_dict()` returns the same fields as a JSON-serialisable dict. Pass
     them to `resume_challenge()` on a new client to continue there.
@@ -114,34 +115,61 @@ class TwoFactorRequired(AuthenticationError):
         `resend_2fa()` has since replaced it.
     phone_number : str
         Value of the API's `phoneNumber` field (often masked) for the
-        handset that received the SMS.
+        phone that received the SMS.
     channel : str
-        How the code was sent. The web client uses ``"sms"``.
+        How the code was sent. The web client uses ``"sms"`` or ``"email"``.
+    email : str
+        Value of the API's `email` field (often masked) for the email that
+        received the 2FA code.
     """
 
-    def __init__(self, token: str, phone_number: str, channel: str) -> None:
+    def __init__(
+        self,
+        token: str,
+        phone_number: str | None = None,
+        channel: str = "sms",
+        email: str | None = None,
+    ) -> None:
+        if (
+            channel not in ("sms", "email")
+            or (channel == "sms" and not phone_number)
+            or (channel == "email" and not email)
+        ):
+            raise AuthenticationError(
+                "Invalid combination of attributes passed to TwoFactorRequired constructor."
+            )
         self.token = token
         self.phone_number = phone_number
         self.channel = channel
+        self.email = email
         super().__init__(
-            "SMS verification required. Submit the code with login_2fa(), "
-            "or ask for a new one with resend_2fa()."
+            "Two-factor verification required. Submit the code with "
+            "login_2fa(), or ask for a new one with resend_2fa()."
         )
 
-    def __reduce__(self) -> tuple[type[Self], tuple[str, str, str]]:
-        # Makes `pickle` and `copy` work, without the token in `args` and `repr()`.
-        return type(self), (self.token, self.phone_number, self.channel)
+    def __copy__(self) -> Self:
+        return self.__class__(self.token, self.phone_number, self.channel, self.email)
 
-    def as_dict(self) -> dict[str, str]:
+    def __deepcopy__(self, memo: dict) -> Self:
+        return self.__copy__()
+
+    def __reduce__(self) -> tuple[type[Self], tuple[str, str | None, str, str | None]]:
+        return (
+            self.__class__,
+            (self.token, self.phone_number, self.channel, self.email),
+        )
+
+    def as_dict(self) -> dict[str, str | None]:
         """Return the challenge as a JSON-serialisable dict.
 
-        Keys are ``token``, ``phone_number``, and ``channel``, matching
-        `resume_challenge()`. The dict contains the challenge token, so
-        store it as a secret. The exception message does not include it.
+        Keys are ``token``, either ``phone_number`` or ``email``, and
+        ``channel``, matching `resume_challenge()`. The dict contains the
+        challenge token, so store it as a secret. The exception message does
+        not include it.
 
         Returns
         -------
-        dict[str, str]
+        dict[str, str | None]
             A new dict. Safe to pass to `json.dumps` and, later,
             `resume_challenge(**saved)`.
         """
@@ -149,6 +177,7 @@ class TwoFactorRequired(AuthenticationError):
             "token": self.token,
             "phone_number": self.phone_number,
             "channel": self.channel,
+            "email": self.email,
         }
 
 

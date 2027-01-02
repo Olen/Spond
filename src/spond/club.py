@@ -46,10 +46,10 @@ class SpondClub(_SpondBase):
     _API_BASE_URL: ClassVar = "https://api.spond.com/club/v1/"
     # The club API did not move to `auth2/login` with the core API.
     _LOGIN_PATH: ClassVar[str] = "login"
-    # It is not known whether the club API has endpoints for SMS codes.
-    _SUPPORTS_SMS_2FA: ClassVar[bool] = False
+    # It is not known whether the club API has endpoints for 2FA codes.
+    _SUPPORTS_2FA: ClassVar[bool] = False
     _NOT_SUPPORTED: ClassVar[str] = (
-        "SpondClub does not support SMS codes or refresh tokens."
+        "SpondClub does not support 2FA codes or refresh tokens."
     )
 
     def __init__(
@@ -93,7 +93,11 @@ class SpondClub(_SpondBase):
         raise NotImplementedError(self._NOT_SUPPORTED)
 
     def resume_challenge(
-        self, token: str, phone_number: str, channel: str = "sms"
+        self,
+        token: str,
+        phone_number: str | None = None,
+        channel: str | None = None,
+        email: str | None = None,
     ) -> None:
         """Not supported by the club API."""
         raise NotImplementedError(self._NOT_SUPPORTED)

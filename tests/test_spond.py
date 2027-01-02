@@ -1647,7 +1647,7 @@ class TestSmsTwoFactor:
             await new_client.login_2fa(code)
 
         mock_post.assert_called_once()
-        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms", None)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1703,7 +1703,7 @@ class TestSmsTwoFactor:
         with pytest.raises(AuthenticationError, match="expired") as exc_info:
             await new_client.resend_2fa()
 
-        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms", None)
         assert CHALLENGE_TOKEN not in str(exc_info.value)
 
     @pytest.mark.asyncio
@@ -1719,7 +1719,7 @@ class TestSmsTwoFactor:
         with pytest.raises(SpondAPIError, match="503"):
             await new_client.resend_2fa()
 
-        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms", None)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1731,7 +1731,7 @@ class TestSmsTwoFactor:
 
         await new_client.resend_2fa()
 
-        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+        assert new_client._challenge == (CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms", None)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -1867,6 +1867,7 @@ class TestResumeChallenge:
             "token": CHALLENGE_TOKEN,
             "phone_number": CHALLENGE_PHONE,
             "channel": "sms",
+            "email": None,
         }
         assert CHALLENGE_TOKEN not in str(challenge)
         assert CHALLENGE_PHONE not in str(challenge)

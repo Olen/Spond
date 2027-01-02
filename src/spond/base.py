@@ -5,11 +5,11 @@ and `spond.club.SpondClub` (Spond Club finance API). It owns the credentials,
 the underlying aiohttp `ClientSession`, the access token, and the lazy login
 flow used by the `require_authentication` decorator.
 
-Password login is a single `POST auth2/login`. When the account uses SMS
-two-factor authentication the response is a challenge, not an access token;
-`login_2fa()` finishes it. The client does not post the password again on
-its own, because each password login sends a new SMS and can lock the account.
-For the same reason, API calls do not try a refused login again.
+Password login is a single `POST auth2/login`. When the account uses two-factor
+authentication the response is a challenge, not an access token; `login_2fa()`
+finishes it. The client does not post the password again on its own, because
+each password login sends a new 2FA code and can lock the account. For the same
+reason, API calls do not try a refused login again.
 
 Not intended to be instantiated directly — use a subclass.
 """
@@ -59,11 +59,12 @@ ClientT = TypeVar("ClientT", bound="_SpondBase")
 
 
 class _Challenge(NamedTuple):
-    """An SMS challenge that is waiting for its code."""
+    """A 2FA challenge that is waiting for its code."""
 
     token: str
-    phone_number: str
+    phone_number: str | None
     channel: str
+    email: str | None
 
 
 class _SpondBase(ABC):
@@ -76,7 +77,7 @@ class _SpondBase(ABC):
 
     # Relative to `api_url`. Overridden where an API family logs in elsewhere.
     _LOGIN_PATH: ClassVar[str] = "auth2/login"
-    _SUPPORTS_SMS_2FA: ClassVar[bool] = True
+    _SUPPORTS_2FA: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -108,9 +109,9 @@ class _SpondBase(ABC):
             successful login also stores the refresh token from the response
             when one is present.
         two_factor_code : callable, optional
-            Called with the `TwoFactorRequired` challenge when SMS
+            Called with the `TwoFactorRequired` challenge when SMS or email
             verification is required. May be synchronous or async; return
-            the SMS code. When omitted, `login()` raises `TwoFactorRequired`
+            the 2FA code. When omitted, `login()` raises `TwoFactorRequired`
             so the code can be submitted with `login_2fa()`.
         """
         self.username = username
@@ -215,10 +216,11 @@ class _SpondBase(ABC):
         Posts ``{"email", "password"}`` to the login endpoint once. Called
         automatically by the `require_authentication` decorator.
 
-        Accounts without SMS two-factor authentication receive an
-        `accessToken` and this method returns. Accounts with it receive a
-        challenge; if `two_factor_code` is set, the code it returns is
-        submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is raised.
+        When two-factor authentication is not required, accounts receive an
+        `accessToken` and this method returns. When 2FA is required, accounts
+        receive a challenge; if `two_factor_code` is set, the code it returns
+        is submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is
+        raised.
 
         This method does not retry. After a refused login, such as a wrong
         password, API calls raise the same error until this method is called
@@ -273,7 +275,7 @@ class _SpondBase(ABC):
             raise
 
     async def login_2fa(self, code: str) -> None:
-        """Submit the SMS code for the challenge started by `login()`.
+        """Submit the 2FA code for the challenge started by `login()`.
 
         Posts ``{"token", "code", "phoneNumber"}`` to ``auth2/2fa/verify``.
         `phoneNumber` is the value from the challenge, not a number supplied
@@ -283,12 +285,12 @@ class _SpondBase(ABC):
         returned) the same way `login()` does.
 
         A rejected code leaves the challenge in place. Call `login_2fa()`
-        again, or `resend_2fa()` for a new SMS.
+        again, or `resend_2fa()` for a new 2FA code.
 
         Parameters
         ----------
         code : str
-            The SMS verification code.
+            The 2FA verification code.
 
         Raises
         ------
@@ -297,42 +299,45 @@ class _SpondBase(ABC):
         LoginAttemptsExceeded
             The account is locked.
         TwoFactorRequired
-            The verify response is itself a new SMS challenge.
+            The verify response is itself a new 2FA challenge.
         SpondAPIError
             The request failed, for example during an outage at Spond.
         """
         self._raise_if_login_blocked()
         if not isinstance(code, str):
             raise AuthenticationError(
-                "SMS verification code must be a string. The current challenge "
+                "2FA verification code must be a string. The current challenge "
                 "was kept; call login_2fa() again with the code."
             )
         if not code.strip():
             raise AuthenticationError(
-                "SMS verification code is empty. The current challenge was "
+                "2FA verification code is empty. The current challenge was "
                 "kept; call login_2fa() again with the code."
             )
         if self._challenge is None:
             raise AuthenticationError(
-                "No SMS verification in progress. Call login(), or restore a "
+                "No 2FA verification in progress. Call login(), or restore a "
                 "saved challenge with resume_challenge(), before login_2fa()."
             )
 
+        token_dict = {
+            "token": self._challenge.token,
+            "code": code.strip(),
+        }
+        if self._challenge.channel == "sms":
+            token_dict |= {"phoneNumber": self._challenge.phone_number}
+        if self._challenge.channel == "email":
+            token_dict |= {"email": self._challenge.email}
+
         url = f"{self.api_url}auth2/2fa/verify"
-        result = await self._post_json(
-            url,
-            {
-                "token": self._challenge.token,
-                "code": code.strip(),
-                "phoneNumber": self._challenge.phone_number,
-            },
-        )
+        result = await self._post_json(url, token_dict)
+
         # complete_challenge is false so a renewed challenge is reported
         # instead of calling the code provider in a loop.
         await self._accept_auth_result(result, complete_challenge=False)
 
     async def resend_2fa(self) -> None:
-        """Ask Spond to send another SMS for the current challenge.
+        """Ask Spond to send another 2FA code for the current challenge.
 
         Posts ``{"token": <challenge token>}`` to ``auth2/2fa/resend``.
         Does not call `login()`. If the response carries a new challenge
@@ -350,7 +355,7 @@ class _SpondBase(ABC):
         self._raise_if_login_blocked()
         if self._challenge is None:
             raise AuthenticationError(
-                "No SMS verification in progress. Call login(), or restore a "
+                "No 2FA verification in progress. Call login(), or restore a "
                 "saved challenge with resume_challenge(), before resend_2fa()."
             )
 
@@ -378,7 +383,7 @@ class _SpondBase(ABC):
 
         Posts ``{"value": <refresh token>}`` to ``auth2/login/refresh``.
         Does not fall back to `login()`, so a 2FA account is not sent a new
-        SMS when the access token expires.
+        2FA code when the access token expires.
 
         On success, replaces `self.token`. When the response includes a new
         refresh token, replaces `self.refresh_token` too; otherwise the
@@ -404,11 +409,15 @@ class _SpondBase(ABC):
         await self._accept_auth_result(result, complete_challenge=False)
 
     def resume_challenge(
-        self, token: str, phone_number: str, channel: str = "sms"
+        self,
+        token: str,
+        phone_number: str | None = None,
+        channel: str = "sms",
+        email: str | None = None,
     ) -> None:
-        """Store an SMS challenge captured on another client or process.
+        """Store a 2FA challenge captured on another client or process.
 
-        Does not contact Spond, so the password is not sent and no new SMS
+        Does not contact Spond, so the password is not sent and no new 2FA
         is triggered. Continue with `await login_2fa(code)`.
 
         The arguments match `TwoFactorRequired.as_dict()`, so a saved
@@ -418,20 +427,57 @@ class _SpondBase(ABC):
         ----------
         token : str
             Challenge token from the login response or from `as_dict()`.
-        phone_number : str
-            `phoneNumber` from that challenge (often masked).
+        phone_number : str, optional
+            `phoneNumber` from that challenge (often masked). Must be included
+            if `channel` is ``"sms"``.
         channel : str, optional
-            Delivery channel. Defaults to ``"sms"``.
+            Delivery channel. Defaults to ``"sms"``. ``"email"`` is also valid.
+        email : str, optional
+            `email` from that challenge (often masked). Must be included if
+            `channel` is ``"email"``.
 
         Raises
         ------
         ValueError
+            `token` is missing or blank, `channel` is ``"sms"`` and
+            `phoneNumber` is missing or blank, or `channel` is ``"email"``
+            and `email` is missing or blank.
             `token`, `phone_number`, or `channel` is missing or blank.
         """
-        challenge = _Challenge(token, phone_number, channel)
+
+        challenge = _Challenge(token, phone_number, channel, email)
+        required_items = ("token", "channel")
         for name, value in challenge._asdict().items():
-            if not isinstance(value, str) or not value.strip():
+            if name in required_items and (
+                not isinstance(value, str) or not value.strip()
+            ):
                 raise ValueError(f"challenge {name} must be a non-empty string.")
+            if challenge.channel not in ("sms", "email"):
+                raise ValueError(
+                    f"challenge channel must be 'sms' or 'email', not {challenge.channel}."
+                )
+            if challenge.channel == "sms":
+                if (
+                    not isinstance(challenge.phone_number, str)
+                    or not challenge.phone_number.strip()
+                ):
+                    raise ValueError(
+                        f"challenge phone_number is required when channel is 'sms'"
+                    )
+                if challenge.email is not None:
+                    raise ValueError(
+                        f"challenge email must be None when channel is 'sms'"
+                    )
+            if challenge.channel == "email":
+                if not isinstance(challenge.email, str) or not challenge.email.strip():
+                    raise ValueError(
+                        f"challenge email is required when channel is 'email'"
+                    )
+                if challenge.phone_number is not None:
+                    raise ValueError(
+                        f"challenge phone_number must be None when channel is 'email'"
+                    )
+
         self._challenge = challenge
 
     async def _finish_challenge(self, challenge: _Challenge) -> None:
@@ -455,9 +501,9 @@ class _SpondBase(ABC):
             return
         challenge = _challenge_from(result)
         if challenge is not None:
-            if not self._SUPPORTS_SMS_2FA:
+            if not self._SUPPORTS_2FA:
                 raise AuthenticationError(
-                    "This account uses SMS two-factor authentication, which is "
+                    "Two-factor authentication is required, but it is "
                     f"not supported by {type(self).__name__}."
                 )
             self._challenge = challenge
@@ -590,23 +636,40 @@ def _non_empty_string(result: dict, key: str) -> str | None:
 
 
 def _challenge_from(result: dict) -> _Challenge | None:
-    """Return the SMS challenge in a login response, or None if it has none."""
+    """Return the 2FA challenge in a login response, or None if it has none."""
     token = _non_empty_string(result, "token")
-    phone_number = _non_empty_string(result, "phoneNumber")
     channel = _non_empty_string(result, "channel")
-    if token is None or phone_number is None or channel is None:
+    phone_number = _non_empty_string(result, "phoneNumber")
+    email = _non_empty_string(result, "email")
+    if token is None or channel is None:
         return None
-    if channel.lower() != "sms":
+    if channel.lower() not in ("sms", "email"):
         return None
-    return _Challenge(token, phone_number, channel)
+    if channel == "sms" and (phone_number is None or email is not None):
+        return None
+    if channel == "email" and (email is None or phone_number is not None):
+        return None
+    return _Challenge(token, phone_number, channel, email)
 
 
 def _updated_challenge(challenge: _Challenge, result: dict) -> _Challenge:
     """Return `challenge` with any new values from a resend response."""
+    channel = _non_empty_string(result, "channel") or challenge.channel
+    if channel == "sms":
+        phone_number = (
+            _non_empty_string(result, "phoneNumber") or challenge.phone_number
+        )
+    else:
+        phone_number = None
+    if channel == "email":
+        email = _non_empty_string(result, "email") or challenge.email
+    else:
+        email = None
     return _Challenge(
         token=_non_empty_string(result, "token") or challenge.token,
-        phone_number=_non_empty_string(result, "phoneNumber") or challenge.phone_number,
-        channel=_non_empty_string(result, "channel") or challenge.channel,
+        phone_number=phone_number,
+        channel=channel,
+        email=email,
     )
 
 
